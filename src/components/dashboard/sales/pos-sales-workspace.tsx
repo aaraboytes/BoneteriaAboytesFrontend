@@ -25,6 +25,7 @@ import { SaleReceiptDialog, type CompletedSale } from './sale-receipt-dialog';
 import { CashOpeningDialog } from './cash-opening-dialog';
 import { CashMovementDialog } from './cash-movement-dialog';
 import { CashClosingDialog } from './cash-closing-dialog';
+import { DevAdjustmentDialog } from './dev-adjustment-dialog';
 import { CashierSwitchDialog, type CashierTicket } from './cashier-switch-dialog';
 import { CustomerPicker, type CustomerOption } from './customer-picker';
 
@@ -94,6 +95,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
   const [movementDialogOpen, setMovementDialogOpen] = React.useState(false);
   const [closingDialogOpen, setClosingDialogOpen] = React.useState(false);
   const [openingDialogOpen, setOpeningDialogOpen] = React.useState(false);
+  const [devAdjustOpen, setDevAdjustOpen] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
 
   const handleSuccessMessage = (message: string): void => {
@@ -509,7 +511,10 @@ export function PosSalesWorkspace(): React.JSX.Element {
                   </Typography>
                 </Stack>
                 {cashStatus.cashInDrawer != null ? (
-                  <Stack>
+                  <Stack
+                    onDoubleClick={() => setDevAdjustOpen(true)}
+                    sx={{ cursor: 'default', userSelect: 'none' }}
+                  >
                     <Typography variant="caption" color="text.secondary">
                       Efectivo en caja
                     </Typography>
@@ -688,6 +693,18 @@ export function PosSalesWorkspace(): React.JSX.Element {
           onSuccess={(message) => {
             setMovementDialogOpen(false);
             handleSuccessMessage(message);
+            fetchCashStatus();
+          }}
+        />
+      ) : null}
+
+      {cashStatus?.session && canTransact ? (
+        <DevAdjustmentDialog
+          open={devAdjustOpen}
+          sessionId={cashStatus.session.id}
+          onClose={() => setDevAdjustOpen(false)}
+          onDone={() => {
+            setDevAdjustOpen(false);
             fetchCashStatus();
           }}
         />
