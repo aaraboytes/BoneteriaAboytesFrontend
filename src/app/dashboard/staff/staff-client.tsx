@@ -3,13 +3,13 @@
 import * as React from 'react';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
-import Snackbar from '@mui/material/Snackbar';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
 import { PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
+import { PageHeader } from '@/components/core/page-header';
 import { errorMessage } from '@/components/dashboard/account/error-message';
 
 import { StaffDialog } from './staff-dialog';
@@ -82,28 +82,23 @@ export function StaffClient(): React.JSX.Element {
 
   return (
     <Stack spacing={3}>
-      <Stack
-        alignItems={{ xs: 'stretch', sm: 'center' }}
-        direction={{ xs: 'column', sm: 'row' }}
-        justifyContent="space-between"
-        spacing={{ xs: 1.5, sm: 3 }}
-      >
-        <Typography sx={{ fontSize: { xs: '1.5rem', sm: '2.125rem' } }} variant="h4">
-          Personal
-        </Typography>
-        {canManage ? (
-          <Button
-            onClick={() => {
-              setSelectedStaff(null);
-              setIsDialogOpen(true);
-            }}
-            startIcon={<PlusIcon fontSize="var(--icon-fontSize-md)" />}
-            variant="contained"
-          >
-            Nuevo empleado
-          </Button>
-        ) : null}
-      </Stack>
+      <PageHeader
+        actions={
+          canManage ? (
+            <Button
+              onClick={() => {
+                setSelectedStaff(null);
+                setIsDialogOpen(true);
+              }}
+              startIcon={<PlusIcon fontSize="var(--icon-fontSize-md)" />}
+              variant="contained"
+            >
+              Nuevo empleado
+            </Button>
+          ) : null
+        }
+        title="Personal"
+      />
 
       {loadError ? <Alert severity="error">{loadError}</Alert> : null}
 
@@ -149,11 +144,7 @@ export function StaffClient(): React.JSX.Element {
         stores={stores}
       />
 
-      <Snackbar autoHideDuration={4000} onClose={() => setNotice(null)} open={notice !== null}>
-        <Alert onClose={() => setNotice(null)} severity="success" variant="filled">
-          {notice}
-        </Alert>
-      </Snackbar>
+      <NoticeSnackbar message={notice} onClose={() => setNotice(null)} />
     </Stack>
   );
 }

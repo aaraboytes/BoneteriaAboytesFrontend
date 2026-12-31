@@ -30,22 +30,20 @@ export function SideNav(): React.JSX.Element {
         left: 0,
         maxWidth: '100%',
         position: 'fixed',
-        scrollbarWidth: 'none',
         top: 0,
         width: 'var(--SideNav-width)',
         zIndex: 'var(--SideNav-zIndex)',
         transform: { lg: isCollapsed ? 'translateX(-100%)' : 'translateX(0)' },
         transition: 'transform 300ms cubic-bezier(0.4, 0, 0.2, 1)',
-        '&::-webkit-scrollbar': { display: 'none' },
       }}
     >
-      <Stack spacing={2} sx={{ p: 2, pb: 1, alignItems: 'center' }}>
+      <Stack sx={{ px: 2, py: 1, alignItems: 'center' }}>
         <Box component={RouterLink} href={paths.home} aria-label="Ir al inicio" sx={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
-          <Logo color="light" height={60} width={200} />
+          <Logo color="light" height={44} width={160} />
         </Box>
       </Stack>
       <Divider sx={{ borderColor: 'rgba(255,255,255,0.12)' }} />
-      <NavList />
+      <NavList dense />
     </Box>
   );
 }

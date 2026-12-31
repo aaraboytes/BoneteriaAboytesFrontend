@@ -8,7 +8,6 @@ import GlobalStyles from '@mui/material/GlobalStyles';
 import { AuthGuard } from '@/components/auth/auth-guard';
 import { MainNav } from '@/components/dashboard/layout/main-nav';
 import { SideNav } from '@/components/dashboard/layout/side-nav';
-import { ChatWidget } from '@/components/dashboard/layout/chat-widget';
 import { SidebarProvider, useSidebar } from '@/contexts/sidebar-context';
 
 interface LayoutProps {
@@ -68,7 +67,6 @@ function LayoutContent({ children }: LayoutProps): React.JSX.Element {
             </Container>
           </main>
         </Box>
-        <ChatWidget />
       </Box>
     </>
   );

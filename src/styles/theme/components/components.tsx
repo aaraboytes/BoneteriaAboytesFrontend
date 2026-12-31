@@ -7,6 +7,7 @@ import { MuiCard } from './card';
 import { MuiCardContent } from './card-content';
 import { MuiCardHeader } from './card-header';
 import { MuiLink } from './link';
+import { MuiChip, MuiIconButton } from './secondary-contrast';
 import { MuiStack } from './stack';
 import { MuiTab } from './tab';
 import { MuiTableBody } from './table-body';
@@ -19,6 +20,8 @@ export const components = {
   MuiCard,
   MuiCardContent,
   MuiCardHeader,
+  MuiChip,
+  MuiIconButton,
   MuiLink,
   MuiStack,
   MuiTab,

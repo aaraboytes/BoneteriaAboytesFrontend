@@ -22,12 +22,25 @@ export const navColorVars = {
 } as const;
 
 // Grouped navigation shared by the desktop sidebar and the mobile drawer.
-export function NavList({ onNavigate }: { onNavigate?: () => void }): React.JSX.Element {
+// `dense` is for the desktop sidebar (mouse); the mobile drawer keeps 44px touch targets.
+export function NavList({ onNavigate, dense }: { onNavigate?: () => void; dense?: boolean }): React.JSX.Element {
   const pathname = usePathname();
   const { groups } = useNavItems();
 
   return (
-    <Stack component="nav" aria-label="Navegación principal" spacing={2.5} sx={{ flex: '1 1 auto', p: '12px', overflowY: 'auto' }}>
+    <Stack
+      component="nav"
+      aria-label="Navegación principal"
+      spacing={dense ? 1.5 : 2.5}
+      sx={{
+        flex: '1 1 auto',
+        minHeight: 0,
+        p: '12px',
+        overflowY: 'auto',
+        scrollbarWidth: 'thin',
+        scrollbarColor: 'rgba(255,255,255,0.24) transparent',
+      }}
+    >
       {groups.map((group) => (
         <Box key={group.title} component="section" aria-labelledby={`nav-group-${group.title}`}>
           <Typography
@@ -36,7 +49,7 @@ export function NavList({ onNavigate }: { onNavigate?: () => void }): React.JSX.
           >
             {group.title}
           </Typography>
-          <Stack component="ul" spacing={0.5} sx={{ listStyle: 'none', m: 0, p: 0 }}>
+          <Stack component="ul" spacing={dense ? 0.25 : 0.5} sx={{ listStyle: 'none', m: 0, p: 0 }}>
             {group.items.map((item) => {
               const active = isNavItemActive({ href: item.href, pathname });
               const Icon = navIcons[item.icon];
@@ -56,7 +69,7 @@ export function NavList({ onNavigate }: { onNavigate?: () => void }): React.JSX.
                       fontSize: '0.875rem',
                       fontWeight: active ? 700 : 500,
                       gap: 1.5,
-                      minHeight: 44,
+                      minHeight: dense ? 36 : 44,
                       px: 2,
                       textDecoration: 'none',
                       '&:hover': { bgcolor: active ? 'var(--NavItem-active-background)' : 'var(--NavItem-hover-background)' },
