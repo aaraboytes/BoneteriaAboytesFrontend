@@ -4,7 +4,14 @@ import type { Theme } from '../types';
 
 export const MuiButton = {
   styleOverrides: {
-    root: { borderRadius: '12px', textTransform: 'none' },
+    // Light mode `secondary` is the brand yellow: unreadable as text or outline on white, so those turn navy.
+    root: ({ theme, ownerState }) => ({
+      borderRadius: '12px',
+      textTransform: 'none',
+      ...(ownerState.color === 'secondary' && ownerState.variant !== 'contained'
+        ? theme.applyStyles('light', { color: 'var(--mui-palette-primary-main)', borderColor: 'var(--mui-palette-primary-main)' })
+        : {}),
+    }),
     sizeSmall: { padding: '6px 16px' },
     sizeMedium: { padding: '8px 20px' },
     sizeLarge: { padding: '11px 24px' },

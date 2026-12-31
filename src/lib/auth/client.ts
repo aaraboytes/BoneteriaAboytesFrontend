@@ -89,7 +89,9 @@ class AuthClient {
 
     try {
       const response = await apiClient.get('Auth/me');
-      return { data: response.data };
+      // The API points every user at a placeholder image the frontend does not have: show initials instead.
+      const { avatarUrl, ...user } = response.data;
+      return { data: avatarUrl === '/assets/avatar.png' ? user : response.data };
     } catch (error: unknown) {
       console.error('Failed to fetch user in AuthClient:', error);
       return { data: null };

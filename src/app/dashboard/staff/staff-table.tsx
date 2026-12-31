@@ -143,6 +143,8 @@ export function StaffTable({
         page={page}
         rowsPerPage={rowsPerPage}
         rowsPerPageOptions={[5, 10, 25]}
+        // The label does not fit on a phone and pushed the next-page button off screen.
+        sx={{ '& .MuiTablePagination-selectLabel': { display: { xs: 'none', sm: 'block' } } }}
       />
     </Card>
   );

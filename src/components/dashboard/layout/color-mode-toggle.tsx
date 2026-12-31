@@ -25,7 +25,7 @@ export function ColorModeToggle(): React.JSX.Element {
         aria-pressed={dark}
         disabled={!mounted}
         onClick={() => setMode(dark ? 'light' : 'dark')}
-        sx={{ color: dark ? 'text.disabled' : '#f59e0b' }}
+        sx={{ color: dark ? 'text.disabled' : 'warning.main' }}
       >
         <SunIcon size={22} weight={dark ? 'regular' : 'fill'} aria-hidden />
       </IconButton>
