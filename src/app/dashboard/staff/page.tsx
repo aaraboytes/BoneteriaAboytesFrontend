@@ -5,7 +5,7 @@ import Stack from '@mui/material/Stack';
 import { config } from '@/config';
 import { StaffClient } from './staff-client';
  
-export const metadata = { title: `Staff | Dashboard | ${config.site.name}` } satisfies Metadata;
+export const metadata = { title: `Personal | Dashboard | ${config.site.name}` } satisfies Metadata;
  
 export default function Page(): React.JSX.Element {
     return (

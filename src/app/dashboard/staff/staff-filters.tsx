@@ -20,7 +20,8 @@ export function StaffFilters({ onSearch, searchTerm }: StaffFiltersProps): React
                     value={searchTerm ?? ''}
                     onChange={(e) => onSearch?.(e.target.value)}
                     fullWidth
-                    placeholder="Search staff member by name"
+                    placeholder="Buscar por nombre o usuario"
+                    inputProps={{ 'aria-label': 'Buscar empleado' }}
                     startAdornment={
                         <InputAdornment position="start">
                             <MagnifyingGlassIcon fontSize="var(--icon-fontSize-md)" />

@@ -1,536 +1,249 @@
 'use client';
 
 import * as React from 'react';
-import {
-    Dialog,
-    DialogTitle,
-    DialogContent,
-    DialogActions,
-    Button,
-    Stack,
-    TextField,
-    MenuItem,
-    InputAdornment,
-    Tabs,
-    Tab,
-    Box,
-    Typography,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableRow,
-    IconButton,
-    Divider
-} from '@mui/material';
-import { Plus as PlusIcon, Trash as TrashIcon, Calendar as CalendarIcon } from '@phosphor-icons/react';
-import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
-import { AdapterDayjs } from '@mui/x-date-pickers/AdapterDayjs';
-import { DatePicker } from '@mui/x-date-pickers/DatePicker';
-import { TimePicker } from '@mui/x-date-pickers/TimePicker';
-import dayjs, { Dayjs } from 'dayjs';
+import Alert from '@mui/material/Alert';
+import Button from '@mui/material/Button';
+import Dialog from '@mui/material/Dialog';
+import DialogActions from '@mui/material/DialogActions';
+import DialogContent from '@mui/material/DialogContent';
+import DialogContentText from '@mui/material/DialogContentText';
+import DialogTitle from '@mui/material/DialogTitle';
+import MenuItem from '@mui/material/MenuItem';
+import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
-import type { StaffRecord, ShiftSchedule, VacationRequest } from './staff-client';
+import { errorMessage } from '@/components/dashboard/account/error-message';
+
+import type { StaffRecord, StoreOption } from './staff-client';
+
+const ROLES = ['Administrador', 'Desarrollador', 'Jefe', 'Gerente', 'Empleado', 'Bodega'];
+const MIN_PASSWORD = 8;
 
 export interface StaffDialogProps {
-    open: boolean;
-    staff?: StaffRecord;
-    onClose: () => void;
-    onSuccess: () => void;
+  open: boolean;
+  staff?: StaffRecord;
+  stores: StoreOption[];
+  onClose: () => void;
+  onSuccess: (message: string) => void;
 }
 
-interface TabPanelProps {
-    children?: React.ReactNode;
-    index: number;
-    value: number;
-}
+const emptyForm = { fullName: '', username: '', role: 'Empleado', storeId: 0, password: '', pin: '' };
 
-function TabPanel(props: TabPanelProps) {
-    const { children, value, index, ...other } = props;
-    return (
-        <div role="tabpanel" hidden={value !== index} {...other}>
-            {value === index && <Box sx={{ p: 3 }}>{children}</Box>}
-        </div>
+export function StaffDialog({ open, staff, stores, onClose, onSuccess }: StaffDialogProps): React.JSX.Element {
+  const { user: currentUser, checkSession } = useUser();
+  const [form, setForm] = React.useState(emptyForm);
+  const [usernameTouched, setUsernameTouched] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [confirmOpen, setConfirmOpen] = React.useState(false);
+
+  const isEdit = Boolean(staff);
+  const isSelf = staff !== undefined && staff.id === String(currentUser?.id);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setForm(
+      staff
+        ? {
+            ...emptyForm,
+            fullName: staff.fullName,
+            username: staff.username,
+            role: staff.role,
+            storeId: staff.storeId ?? 0,
+          }
+        : emptyForm
     );
-}
+    setUsernameTouched(Boolean(staff));
+    setError(null);
+    setConfirmOpen(false);
+  }, [open, staff]);
 
-const DAYS_OF_WEEK = [
-    { value: 0, label: 'Sunday' },
-    { value: 1, label: 'Monday' },
-    { value: 2, label: 'Tuesday' },
-    { value: 3, label: 'Wednesday' },
-    { value: 4, label: 'Thursday' },
-    { value: 5, label: 'Friday' },
-    { value: 6, label: 'Saturday' }
-];
+  const set = (changes: Partial<typeof emptyForm>) => setForm((prev) => ({ ...prev, ...changes }));
 
-////////////////////////////////////////////////////////////////////////////////
-// VACATION REQUEST DIALOG
-////////////////////////////////////////////////////////////////////////////////
+  const roles = ROLES.includes(form.role) ? ROLES : [...ROLES, form.role];
+  // A store that was removed later stays as-is unless the user picks another one.
+  const knownStore = form.storeId === 0 || stores.some((s) => s.id === form.storeId);
 
-interface VacationRequestDialogProps {
-    open: boolean;
-    availableDays: number;
-    onClose: () => void;
-    onSubmit: (request: { startDate: string, endDate: string, totalDays: number, observations?: string }) => void;
-}
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError(null);
 
-function VacationRequestDialog({ open, availableDays, onClose, onSubmit }: VacationRequestDialogProps) {
-    const [startDate, setStartDate] = React.useState<Dayjs | null>(dayjs());
-    const [endDate, setEndDate] = React.useState<Dayjs | null>(dayjs().add(1, 'day'));
-    const [observations, setObservations] = React.useState('');
+    if (!form.fullName.trim() || !form.username) {
+      setError('Escribe el nombre y el usuario.');
+      return;
+    }
+    if ((!isEdit || form.password) && form.password.length < MIN_PASSWORD) {
+      setError(`La contraseña debe tener al menos ${MIN_PASSWORD} caracteres.`);
+      return;
+    }
+    if (form.pin && form.pin.length < 4) {
+      setError('El PIN debe tener de 4 a 6 dígitos.');
+      return;
+    }
 
-    const totalDays = React.useMemo(() => {
-        if (!startDate || !endDate) return 0;
-        return endDate.diff(startDate, 'day') + 1;
-    }, [startDate, endDate]);
+    const payload = {
+      fullName: form.fullName.trim(),
+      username: form.username,
+      role: form.role,
+      storeId: knownStore ? form.storeId : undefined,
+      password: form.password || undefined,
+      pin: form.pin || undefined,
+    };
 
-    const isValid = totalDays > 0 && totalDays <= availableDays;
+    setSaving(true);
+    try {
+      if (staff) {
+        await apiClient.put(`/Users/${staff.id}`, payload);
+        if (isSelf) await checkSession?.();
+      } else {
+        await apiClient.post('/Users', payload);
+      }
+      onSuccess(staff ? 'Cambios guardados.' : 'Empleado creado.');
+    } catch (error_) {
+      setError(errorMessage(error_, 'No se pudo guardar el empleado.'));
+    } finally {
+      setSaving(false);
+    }
+  };
 
-    return (
-        <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs">
-            <DialogTitle>Request Vacations</DialogTitle>
-            <DialogContent dividers>
-                <LocalizationProvider dateAdapter={AdapterDayjs}>
-                    <Stack spacing={3} sx={{ mt: 1 }}>
-                        <Typography variant="body2" color={isValid ? "text.secondary" : "error"}>
-                            Total Days: <strong>{totalDays}</strong> (Available: {availableDays})
-                        </Typography>
-                        <DatePicker label="Start Date" value={startDate} onChange={(v) => setStartDate(v)} />
-                        <DatePicker label="End Date" value={endDate} onChange={(v) => setEndDate(v)} minDate={startDate || undefined} />
-                        <TextField label="Observations" multiline rows={2} value={observations} onChange={(e) => setObservations(e.target.value)} />
-                    </Stack>
-                </LocalizationProvider>
-            </DialogContent>
-            <DialogActions>
-                <Button onClick={onClose} color="inherit">Cancel</Button>
-                <Button variant="contained" disabled={!isValid} onClick={() => onSubmit({
-                    startDate: startDate!.toISOString(),
-                    endDate: endDate!.toISOString(),
-                    totalDays,
-                    observations
-                })}>Request</Button>
-            </DialogActions>
-        </Dialog>
-    );
-}
+  const handleDeactivate = async () => {
+    if (!staff) return;
+    setSaving(true);
+    try {
+      await apiClient.delete(`/Users/${staff.id}`);
+      onSuccess('Empleado desactivado.');
+    } catch (error_) {
+      setError(errorMessage(error_, 'No se pudo desactivar el empleado.'));
+    } finally {
+      setSaving(false);
+      setConfirmOpen(false);
+    }
+  };
 
-export function StaffDialog({ open, staff, onClose, onSuccess }: StaffDialogProps): React.JSX.Element {
-    const isEditMode = Boolean(staff);
-    const { user: currentUser } = useUser();
-    // Matches the server: only users with users.manage can change passwords or deactivate staff.
-    const isAdmin = currentUser?.permissions?.includes('users.manage') ?? false;
-    const [tabValue, setTabValue] = React.useState(0);
-    const [vacationDialogOpen, setVacationDialogOpen] = React.useState(false);
-
-    const [fullName, setFullName] = React.useState('');
-    const [username, setUsername] = React.useState('');
-    const [email, setEmail] = React.useState('');
-    const [password, setPassword] = React.useState('');
-    const [pin, setPin] = React.useState('');
-    const [role, setRole] = React.useState('Empleado');
-    const [specialty, setSpecialty] = React.useState('');
-    const [baseConsultationFee, setBaseConsultationFee] = React.useState<number>(0);
-    const [address, setAddress] = React.useState('');
-    const [telephone, setTelephone] = React.useState('');
-
-    // New Fields
-    const [dateOfBirth, setDateOfBirth] = React.useState<Dayjs | null>(null);
-    const [dateOfEntry, setDateOfEntry] = React.useState<Dayjs | null>(null);
-    const [salary, setSalary] = React.useState<number>(0);
-    const [availableVacationDays, setAvailableVacationDays] = React.useState<number>(12);
-    const [shiftSchedules, setShiftSchedules] = React.useState<ShiftSchedule[]>([]);
-
-    // ID Management
-    const [manualId, setManualId] = React.useState<number | ''>('');
-
-    // Foreign Keys
-    const [clinicId, setClinicId] = React.useState<number | ''>('');
-
-    // Reference Data
-    const [clinics, setClinics] = React.useState<{ id: number, name: string }[]>([]);
-
-    React.useEffect(() => {
-        if (!open) return;
-
-        setTabValue(0);
-
-        if (staff) {
-            setFullName(staff.fullName);
-            setUsername(staff.username || staff.fullName.toLowerCase().replace(/\s+/g, ''));
-            setEmail(staff.email);
-            setPassword('');
-            setPin('');
-            setRole(staff.role || 'Empleado');
-            setSpecialty(staff.specialty || '');
-            setBaseConsultationFee(staff.baseConsultationFee || 0);
-            setAddress(staff.address || '');
-            setTelephone(staff.telephone || '');
-            setDateOfBirth(staff.dateOfBirth ? dayjs(staff.dateOfBirth) : null);
-            setDateOfEntry(staff.dateOfEntry ? dayjs(staff.dateOfEntry) : null);
-            setSalary(staff.salary || 0);
-            setAvailableVacationDays(staff.availableVacationDays ?? 12);
-            setShiftSchedules(staff.shiftSchedules || []);
-            setManualId(staff.id);
-        } else {
-            setFullName('');
-            setUsername('');
-            setEmail('');
-            setPassword('');
-            setPin('');
-            setRole('Empleado');
-            setSpecialty('');
-            setBaseConsultationFee(0);
-            setAddress('');
-            setTelephone('');
-            setDateOfBirth(null);
-            setDateOfEntry(null);
-            setSalary(0);
-            setAvailableVacationDays(12);
-            setShiftSchedules([]);
-            setManualId('');
-        }
-
-        let active = true;
-        const fetchRefs = async () => {
-            try {
-                const clinicsRes = await apiClient.get('/Clinics').catch(() => ({ data: [{ id: 1, name: 'Main Store' }] }));
-                if (active) {
-                    setClinics(clinicsRes.data);
-                    if (staff) {
-                        setClinicId(staff.clinicId ?? (clinicsRes.data.length > 0 ? clinicsRes.data[0].id : ''));
-                    } else {
-                        if (clinicsRes.data.length > 0) setClinicId(clinicsRes.data[0].id);
-                    }
+  return (
+    <React.Fragment>
+      <Dialog fullWidth maxWidth="sm" onClose={onClose} open={open}>
+        <form noValidate onSubmit={handleSubmit}>
+          <DialogTitle>{isEdit ? 'Editar empleado' : 'Nuevo empleado'}</DialogTitle>
+          <DialogContent dividers>
+            <Stack spacing={2.5}>
+              {error ? <Alert severity="error">{error}</Alert> : null}
+              <TextField
+                autoComplete="off"
+                fullWidth
+                label="Nombre completo"
+                onChange={(e) => {
+                  const fullName = e.target.value;
+                  set(usernameTouched ? { fullName } : { fullName, username: fullName.toLowerCase().replaceAll(/\s+/g, '') });
+                }}
+                required
+                value={form.fullName}
+              />
+              <TextField
+                autoComplete="off"
+                fullWidth
+                helperText="Para iniciar sesión, sin espacios"
+                label="Usuario"
+                onChange={(e) => {
+                  setUsernameTouched(true);
+                  set({ username: e.target.value.replaceAll(/\s+/g, '') });
+                }}
+                required
+                value={form.username}
+              />
+              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                <TextField fullWidth label="Rol" onChange={(e) => set({ role: e.target.value })} select value={form.role}>
+                  {roles.map((role) => (
+                    <MenuItem key={role} value={role}>
+                      {role}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  fullWidth
+                  label="Sucursal"
+                  onChange={(e) => set({ storeId: Number(e.target.value) })}
+                  select
+                  value={form.storeId}
+                >
+                  <MenuItem value={0}>Sin sucursal</MenuItem>
+                  {stores.map((store) => (
+                    <MenuItem key={store.id} value={store.id}>
+                      {store.name}
+                    </MenuItem>
+                  ))}
+                  {knownStore ? null : <MenuItem value={form.storeId}>Sucursal dada de baja</MenuItem>}
+                </TextField>
+              </Stack>
+              <TextField
+                autoComplete="new-password"
+                fullWidth
+                helperText={
+                  isEdit
+                    ? `Déjala vacía para no cambiarla. Mínimo ${MIN_PASSWORD} caracteres.`
+                    : `Mínimo ${MIN_PASSWORD} caracteres`
                 }
-            } catch (err) {
-                console.error('Failed to load reference data', err);
-            }
-        };
-        fetchRefs();
-        return () => { active = false; };
-    }, [open, staff]);
+                label={isEdit ? 'Contraseña nueva' : 'Contraseña'}
+                onChange={(e) => set({ password: e.target.value })}
+                required={!isEdit}
+                type="password"
+                value={form.password}
+              />
+              <TextField
+                autoComplete="new-password"
+                fullWidth
+                helperText={
+                  isEdit
+                    ? '4 a 6 dígitos para cobrar rápido. Déjalo vacío para no cambiarlo.'
+                    : '4 a 6 dígitos para identificarse rápido al cobrar.'
+                }
+                label="PIN de cajero (opcional)"
+                onChange={(e) => set({ pin: e.target.value.replaceAll(/\D/g, '').slice(0, 6) })}
+                slotProps={{ htmlInput: { inputMode: 'numeric' } }}
+                type="password"
+                value={form.pin}
+              />
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ justifyContent: 'space-between', px: 3, py: 2 }}>
+            {isEdit && !isSelf ? (
+              <Button color="error" disabled={saving} onClick={() => setConfirmOpen(true)} variant="outlined">
+                Desactivar
+              </Button>
+            ) : (
+              <span />
+            )}
+            <Stack direction="row" spacing={1}>
+              <Button color="inherit" onClick={onClose}>
+                Cancelar
+              </Button>
+              <Button disabled={saving} type="submit" variant="contained">
+                {isEdit ? 'Guardar' : 'Crear'}
+              </Button>
+            </Stack>
+          </DialogActions>
+        </form>
+      </Dialog>
 
-    const handleAddShift = () => {
-        setShiftSchedules([...shiftSchedules, { dayOfWeek: 1, entranceTime: '08:00', endTime: '17:00' }]);
-    };
-
-    const handleRemoveShift = (index: number) => {
-        setShiftSchedules(shiftSchedules.filter((_, i) => i !== index));
-    };
-
-    const handleShiftChange = (index: number, field: keyof ShiftSchedule, value: any) => {
-        const updated = [...shiftSchedules];
-        updated[index] = { ...updated[index], [field]: value };
-        setShiftSchedules(updated);
-    };
-
-    const handleSubmit = async () => {
-        if (!fullName || !email || clinicId === '' || (!isEditMode && !password)) return;
-
-        const payload = {
-            fullName,
-            username: username.replace(/\s+/g, ''),
-            email,
-            password: password || undefined,
-            pin: pin || undefined,
-            role,
-            specialty,
-            baseConsultationFee,
-            address,
-            telephone,
-            clinicId,
-            dateOfBirth: dateOfBirth?.toISOString(),
-            dateOfEntry: dateOfEntry?.toISOString(),
-            salary,
-            availableVacationDays,
-            shiftSchedules,
-            newId: manualId === '' ? undefined : Number(manualId)
-        };
-
-        try {
-            if (isEditMode && staff) {
-                await apiClient.put(`/Users/${staff.id}`, payload);
-            } else {
-                await apiClient.post('/Users', payload);
-            }
-            onSuccess();
-        } catch (error: any) {
-            console.error('Failed to save staff:', error);
-            alert(`Failed to save staff: ${error.response?.data || error.message}`);
-        }
-    };
-
-    const handleDeleteStaff = async () => {
-        if (!staff) return;
-        if (!window.confirm(`Are you sure you want to delete ${fullName}? This will hide them from active staff lists and tables, but will NOT delete their past consultations or medical history records.`)) {
-            return;
-        }
-
-        try {
-            await apiClient.delete(`/Users/${staff.id}`);
-            onSuccess();
-        } catch (error: any) {
-            console.error('Failed to delete staff:', error);
-            alert(`Failed to delete staff: ${error.response?.data || error.message}`);
-        }
-    };
-
-    const handleVacationSubmit = async (request: any) => {
-        if (!staff) return;
-        try {
-            await apiClient.post(`/Users/${staff.id}/vacations`, request);
-            setVacationDialogOpen(false);
-            onSuccess(); // Refresh list to see updated balance and history
-        } catch (error: any) {
-            alert(`Failed to request vacations: ${error.response?.data || error.message}`);
-        }
-    };
-
-    const isFormValid = !!fullName && !!email && clinicId !== '' && (isEditMode || !!password);
-
-    const salaryLastChangedDate = staff?.salaryLastChanged ? dayjs(staff.salaryLastChanged) : null;
-    const isSalaryOld = !salaryLastChangedDate || dayjs().diff(salaryLastChangedDate, 'year') >= 1;
-
-    return (
-        <>
-            <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-                <DialogTitle>{isEditMode ? 'Edit Staff Member' : 'New Staff Member'}</DialogTitle>
-                <Box sx={{ borderBottom: 1, borderColor: 'divider', px: 2 }}>
-                    <Tabs value={tabValue} onChange={(_, v) => setTabValue(v)} variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile>
-                        <Tab label="Personal & Role" />
-                        <Tab label="Store Info" />
-                        <Tab label="Shift Schedule" />
-                        <Tab label="Vacations" />
-                        {isAdmin && isEditMode && <Tab label="Security" />}
-                    </Tabs>
-                </Box>
-                <DialogContent dividers sx={{ p: 0 }}>
-                    <LocalizationProvider dateAdapter={AdapterDayjs}>
-                        <TabPanel value={tabValue} index={0}>
-                            <Stack spacing={3}>
-                                <Stack direction="row" spacing={2} alignItems="center">
-                                    <TextField
-                                        label="ID"
-                                        type="number"
-                                        sx={{ width: 100 }}
-                                        value={manualId}
-                                        onChange={(e) => setManualId(e.target.value === '' ? '' : Number(e.target.value))}
-                                        disabled={!isEditMode}
-                                    />
-                                    <TextField
-                                        label="Full Name"
-                                        fullWidth
-                                        value={fullName}
-                                        onChange={(e) => {
-                                            const val = e.target.value;
-                                            setFullName(val);
-                                            if (!isEditMode && !username) {
-                                                setUsername(val.toLowerCase().replace(/\s+/g, ''));
-                                            }
-                                        }}
-                                    />
-                                    <TextField
-                                        label="Username (Usuario)"
-                                        fullWidth
-                                        value={username}
-                                        onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
-                                        helperText="Sin espacios"
-                                    />
-                                    <TextField label="Email" type="email" fullWidth value={email} onChange={(e) => setEmail(e.target.value)} />
-                                </Stack>
-                                {!isEditMode && (
-                                    <TextField label="Password" type="password" fullWidth value={password} onChange={(e) => setPassword(e.target.value)} helperText="Required for new staff to log in." />
-                                )}
-                                <TextField
-                                    label="PIN de cajero (opcional)"
-                                    type="password"
-                                    fullWidth
-                                    value={pin}
-                                    onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                                    inputProps={{ inputMode: 'numeric' }}
-                                    helperText={isEditMode ? '4 a 6 dígitos para cobrar rápido. Déjalo vacío para no cambiarlo.' : '4 a 6 dígitos para identificarse rápido al cobrar.'}
-                                />
-                                <Stack direction="row" spacing={2}>
-                                    <TextField select label="Rol de Usuario" fullWidth value={role} onChange={(e) => setRole(e.target.value)}>
-                                        <MenuItem value="Administrador">Administrador</MenuItem>
-                                        <MenuItem value="Desarrollador">Desarrollador</MenuItem>
-                                        <MenuItem value="Jefe">Jefe</MenuItem>
-                                        <MenuItem value="Gerente">Gerente</MenuItem>
-                                        <MenuItem value="Empleado">Empleado</MenuItem>
-                                        <MenuItem value="Bodega">Bodega</MenuItem>
-                                    </TextField>
-                                    <TextField label="Specialty" fullWidth value={specialty} onChange={(e) => setSpecialty(e.target.value)} placeholder="e.g. Cardiologist" />
-                                </Stack>
-                                <DatePicker label="Date of Birth" value={dateOfBirth} onChange={(v) => setDateOfBirth(v)} slotProps={{ textField: { fullWidth: true } }} />
-                            </Stack>
-                        </TabPanel>
-
-                        <TabPanel value={tabValue} index={1}>
-                            <Stack spacing={3}>
-                                <Stack direction="row" spacing={2}>
-                                    <TextField select label="Store" fullWidth value={clinicId} onChange={(e) => setClinicId(Number(e.target.value))}>
-                                        {clinics.map(c => <MenuItem key={c.id} value={c.id}>{c.name}</MenuItem>)}
-                                    </TextField>
-                                    <TextField label="Base Consultation Fee" type="number" fullWidth value={baseConsultationFee} onChange={(e) => setBaseConsultationFee(Number(e.target.value))} InputProps={{ startAdornment: <InputAdornment position="start">$</InputAdornment> }} />
-                                </Stack>
-                                <Stack direction="row" spacing={2}>
-                                    <DatePicker label="Date of Entry" value={dateOfEntry} onChange={(v) => setDateOfEntry(v)} slotProps={{ textField: { fullWidth: true } }} />
-                                    <TextField label="Telephone" fullWidth value={telephone} onChange={(e) => setTelephone(e.target.value)} />
-                                </Stack>
-                                <TextField label="Address" fullWidth multiline rows={2} value={address} onChange={(e) => setAddress(e.target.value)} />
-                                <Box>
-                                    <TextField label="Salary" type="number" fullWidth value={salary} onChange={(e) => setSalary(Number(e.target.value))} InputProps={{ startAdornment: <InputAdornment position="start">$</InputAdornment> }} />
-                                    {isSalaryOld && (
-                                        <Typography variant="caption" color="warning.main" sx={{ mt: 0.5, display: 'block' }}>
-                                            Haven't changed since {salaryLastChangedDate?.format('DD/MM/YYYY') || 'Entry'}
-                                        </Typography>
-                                    )}
-                                </Box>
-                            </Stack>
-                        </TabPanel>
-
-                        <TabPanel value={tabValue} index={2}>
-                            <Stack spacing={2}>
-                                <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-                                    <Button startIcon={<PlusIcon />} size="small" onClick={handleAddShift}>Add Shift</Button>
-                                </Box>
-                                <Table size="small">
-                                    <TableHead>
-                                        <TableRow>
-                                            <TableCell>Day</TableCell>
-                                            <TableCell>Entrance</TableCell>
-                                            <TableCell>End</TableCell>
-                                            <TableCell align="right"></TableCell>
-                                        </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        {shiftSchedules.map((s, idx) => (
-                                            <TableRow key={idx}>
-                                                <TableCell sx={{ minWidth: 150 }}>
-                                                    <TextField select size="small" fullWidth value={s.dayOfWeek} onChange={(e) => handleShiftChange(idx, 'dayOfWeek', e.target.value)}>
-                                                        {DAYS_OF_WEEK.map(d => <MenuItem key={d.value} value={d.value}>{d.label}</MenuItem>)}
-                                                    </TextField>
-                                                </TableCell>
-                                                <TableCell>
-                                                    <TimePicker value={dayjs(`1970-01-01T${s.entranceTime}`)} minutesStep={1} onChange={(v) => handleShiftChange(idx, 'entranceTime', v?.format('HH:mm'))} slotProps={{ textField: { size: 'small' } }} />
-                                                </TableCell>
-                                                <TableCell>
-                                                    <TimePicker value={dayjs(`1970-01-01T${s.endTime}`)} minutesStep={1} onChange={(v) => handleShiftChange(idx, 'endTime', v?.format('HH:mm'))} slotProps={{ textField: { size: 'small' } }} />
-                                                </TableCell>
-                                                <TableCell align="right">
-                                                    <IconButton color="error" onClick={() => handleRemoveShift(idx)}><TrashIcon /></IconButton>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))}
-                                        {shiftSchedules.length === 0 && (
-                                            <TableRow><TableCell colSpan={4} align="center"><Typography variant="body2" color="text.secondary">No shifts defined.</Typography></TableCell></TableRow>
-                                        )}
-                                    </TableBody>
-                                </Table>
-                            </Stack>
-                        </TabPanel>
-
-                        <TabPanel value={tabValue} index={3}>
-                            <Stack spacing={3}>
-                                <Box sx={{ p: 2, bgcolor: 'background.default', borderRadius: 1, border: '1px solid', borderColor: 'divider' }}>
-                                    <Typography variant="subtitle2" gutterBottom>Vacation Balance</Typography>
-                                    <Stack direction="row" spacing={4} alignItems="center">
-                                        <Box>
-                                            <Typography variant="h4">{availableVacationDays}</Typography>
-                                            <Typography variant="caption" color="text.secondary">Days Available</Typography>
-                                        </Box>
-                                        <Divider orientation="vertical" flexItem />
-                                        <Button variant="outlined" startIcon={<CalendarIcon />} onClick={() => setVacationDialogOpen(true)} disabled={!isEditMode}>
-                                            Ask for Vacations
-                                        </Button>
-                                    </Stack>
-                                </Box>
-
-                                <Typography variant="subtitle2">Previous Requests</Typography>
-                                <Table size="small">
-                                    <TableHead>
-                                        <TableRow>
-                                            <TableCell>Range</TableCell>
-                                            <TableCell>Days</TableCell>
-                                            <TableCell>Status</TableCell>
-                                        </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        {(staff?.vacationRequests || []).length === 0 ? (
-                                            <TableRow><TableCell colSpan={3} align="center">No vacation history.</TableCell></TableRow>
-                                        ) : (
-                                            staff?.vacationRequests?.map((v, i) => (
-                                                <TableRow key={i}>
-                                                    <TableCell>{dayjs(v.startDate).format('DD/MM/YYYY')} - {dayjs(v.endDate).format('DD/MM/YYYY')}</TableCell>
-                                                    <TableCell>{v.totalDays}</TableCell>
-                                                    <TableCell>{v.status}</TableCell>
-                                                </TableRow>
-                                            ))
-                                        )}
-                                    </TableBody>
-                                </Table>
-                            </Stack>
-                        </TabPanel>
-
-                        {isAdmin && isEditMode && (
-                            <TabPanel value={tabValue} index={4}>
-                                <Stack spacing={3}>
-                                    <Typography variant="subtitle1" fontWeight="bold">Security Settings</Typography>
-                                    <Typography variant="body2" color="text.secondary">
-                                        As an administrator, you can change this user's password directly.
-                                    </Typography>
-                                    <TextField
-                                        label="New Password"
-                                        type="password"
-                                        fullWidth
-                                        value={password}
-                                        onChange={(e) => setPassword(e.target.value)}
-                                        placeholder="Enter new password"
-                                        helperText="Leave blank to keep the current password."
-                                    />
-                                    <Box>
-                                        <Button 
-                                            variant="contained" 
-                                            color="primary" 
-                                            onClick={handleSubmit}
-                                            disabled={!password}
-                                        >
-                                            Update Password
-                                        </Button>
-                                    </Box>
-                                </Stack>
-                            </TabPanel>
-                        )}
-                    </LocalizationProvider>
-                </DialogContent>
-                 <DialogActions sx={{ justifyContent: isEditMode && isAdmin ? 'space-between' : 'flex-end', px: 3, py: 2 }}>
-                    {isEditMode && isAdmin && (
-                        <Button 
-                            color="error" 
-                            variant="outlined" 
-                            onClick={handleDeleteStaff}
-                        >
-                            Delete Staff
-                        </Button>
-                    )}
-                    <Stack direction="row" spacing={1}>
-                        <Button onClick={onClose} color="inherit">Cancel</Button>
-                        <Button onClick={handleSubmit} variant="contained" disabled={!isFormValid}>
-                            {isEditMode ? 'Save' : 'Create'}
-                        </Button>
-                    </Stack>
-                </DialogActions>
-            </Dialog>
-
-            <VacationRequestDialog
-                open={vacationDialogOpen}
-                availableDays={availableVacationDays}
-                onClose={() => setVacationDialogOpen(false)}
-                onSubmit={handleVacationSubmit}
-            />
-        </>
-    );
+      <Dialog fullWidth maxWidth="xs" onClose={() => setConfirmOpen(false)} open={open ? confirmOpen : false}>
+        <DialogTitle>Desactivar empleado</DialogTitle>
+        <DialogContent>
+          <DialogContentText>
+            {staff?.fullName} ya no podrá iniciar sesión ni aparecerá en la lista de personal. Sus ventas y cortes se
+            conservan.
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button color="inherit" onClick={() => setConfirmOpen(false)}>
+            Cancelar
+          </Button>
+          <Button color="error" disabled={saving} onClick={handleDeactivate} variant="contained">
+            Desactivar
+          </Button>
+        </DialogActions>
+      </Dialog>
+    </React.Fragment>
+  );
 }

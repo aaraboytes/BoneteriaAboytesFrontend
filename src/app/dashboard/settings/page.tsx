@@ -6,13 +6,13 @@ import Typography from '@mui/material/Typography';
 import { config } from '@/config';
 import { UpdatePasswordForm } from '@/components/dashboard/settings/update-password-form';
 
-export const metadata = { title: `Settings | Dashboard | ${config.site.name}` } satisfies Metadata;
+export const metadata = { title: `Configuración | Dashboard | ${config.site.name}` } satisfies Metadata;
 
 export default function Page(): React.JSX.Element {
   return (
     <Stack spacing={3}>
       <div>
-        <Typography variant="h4">Settings</Typography>
+        <Typography variant="h4">Configuración</Typography>
       </div>
       <UpdatePasswordForm />
     </Stack>
