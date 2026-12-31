@@ -3,7 +3,6 @@
 import * as React from 'react';
 import {
   Alert,
-  Autocomplete,
   Badge,
   Box,
   Button,
@@ -49,6 +48,7 @@ import {
   FilterOptions,
   FilterSelect,
   stockStatusOptions,
+  useFilterOptions,
 } from '../products/catalog-filters';
 import { MapLocationPicker } from '../products/map-location-picker';
 import { StoreMapDialog } from './store-map-dialog';
@@ -91,6 +91,8 @@ storeId?: number;
   departmentId?: number | null;
   genreId?: number | null;
   modelId?: number | null;
+  sizeId?: number | null;
+  colorId?: number | null;
 }
 
 export interface InventorySummary {
@@ -111,6 +113,22 @@ export interface InventorySort {
   direction: 'asc' | 'desc';
 }
 
+const editValues = (item: InventoryItem) => ({
+  description: item.description || '',
+  price: item.price || 0,
+  cost: item.cost || 0,
+  supplierId: item.supplierId ?? null,
+  departmentId: item.departmentId ?? null,
+  genreId: item.genreId ?? null,
+  modelId: item.modelId ?? null,
+  sizeId: item.sizeId ?? null,
+  colorId: item.colorId ?? null,
+  sku: item.sku || '',
+  mapLocation: Array.isArray(item.mapLocation) ? item.mapLocation : [],
+});
+
+export type ProductChanges = Partial<Record<keyof ReturnType<typeof editValues>, string | number | string[]>>;
+
 interface InventoryTableProps {
   /** The current page only; searching, filtering and sorting happen on the server. */
   items: InventoryItem[];
@@ -127,7 +145,8 @@ interface InventoryTableProps {
   loading?: boolean;
   onRefresh?: () => void;
   onAdjustStock?: (variantId: string, newStock: number) => Promise<void>;
-  onUpdateProduct?: (updatedItem: InventoryItem) => Promise<void>;
+  /** `changes` holds only the product fields that were edited. */
+  onUpdateProduct?: (item: InventoryItem, changes: ProductChanges, stockQuantity: number) => Promise<void>;
   onOpenTransfer?: () => void;
   onOpenIntake?: () => void;
   onOpenWithdrawal?: () => void;
@@ -168,33 +187,11 @@ export function InventoryTable({
   const [editItem, setEditItem] = React.useState<InventoryItem | null>(null);
   const [editTab, setEditTab] = React.useState<number>(0);
   const [saving, setSaving] = React.useState<boolean>(false);
-  const [editForm, setEditForm] = React.useState<{
-    description: string;
-    price: number;
-    cost: number;
-    provider: string;
-    department: string;
-    genre: string;
-    model: string;
-    size: string;
-    color: string;
-    sku: string;
-    stockQuantity: number;
-    mapLocation: string[];
-  }>({
-    description: '',
-    price: 0,
-    cost: 0,
-    provider: '',
-    department: '',
-    genre: '',
-    model: '',
-    size: '',
-    color: '',
-    sku: '',
+  const [editForm, setEditForm] = React.useState<ReturnType<typeof editValues> & { stockQuantity: number }>({
+    ...editValues({} as InventoryItem),
     stockQuantity: 0,
-    mapLocation: [],
   });
+  const { options: formOptions, reloadOptions: reloadFormOptions } = useFilterOptions('/Products/form-options');
 
   // The map shows where every product is, so it loads the whole inventory, only when opened.
   const [mapItems, setMapItems] = React.useState<InventoryItem[]>([]);
@@ -224,15 +221,6 @@ export function InventoryTable({
   const [newStockVal, setNewStockVal] = React.useState<number>(0);
   const [adjusting, setAdjusting] = React.useState(false);
 
-  // Choices for the edit form and the filters come from the whole catalog.
-  const names = (list: { name: string }[]) => Array.from(new Set(list.map((o) => o.name)));
-  const providerOptions = names(options.suppliers);
-  const departmentOptions = names(options.departments);
-  const genreOptions = names(options.genres);
-  const modelOptions = names(options.models);
-  const sizeOptions = names(options.sizes);
-  const colorOptions = names(options.colors);
-
   const handleSort = (property: InventorySort['sort']) => {
     const isAsc = sort.sort === property && sort.direction === 'asc';
     onSortChange({ sort: property, direction: isAsc ? 'desc' : 'asc' });
@@ -249,20 +237,8 @@ export function InventoryTable({
     setEditItem(item);
     setEditTab(0);
     setSaveError(null);
-    setEditForm({
-      description: item.description || '',
-      price: item.price || 0,
-      cost: item.cost || 0,
-      provider: item.provider || '',
-      department: item.department || '',
-      genre: item.genre || '',
-      model: item.model || '',
-      size: item.size || '',
-      color: item.color || '',
-      sku: item.sku || '',
-      stockQuantity: item.stockQuantity || 0,
-      mapLocation: item.mapLocation && Array.isArray(item.mapLocation) ? item.mapLocation : [],
-    });
+    setEditForm({ ...editValues(item), stockQuantity: item.stockQuantity || 0 });
+    reloadFormOptions();
   };
 
   const handleSaveProduct = async () => {
@@ -270,26 +246,15 @@ export function InventoryTable({
     setSaving(true);
     setSaveError(null);
     try {
-      const updatedItem: InventoryItem = {
-        ...editItem,
-        description: editForm.description,
-        price: Number(editForm.price),
-        cost: Number(editForm.cost),
-        provider: editForm.provider,
-        department: editForm.department,
-        genre: editForm.genre,
-        model: editForm.model,
-        size: editForm.size,
-        color: editForm.color,
-        sku: editForm.sku,
-        stockQuantity: Number(editForm.stockQuantity),
-        mapLocation: editForm.mapLocation,
-      };
+      // Send only what was edited, so nothing else gets overwritten. A cleared list goes as 0.
+      const before = editValues(editItem);
+      const changes: ProductChanges = {};
+      for (const key of Object.keys(before) as (keyof typeof before)[]) {
+        if (JSON.stringify(before[key]) !== JSON.stringify(editForm[key])) changes[key] = editForm[key] ?? 0;
+      }
 
       if (onUpdateProduct) {
-        await onUpdateProduct(updatedItem);
-      } else if (onAdjustStock) {
-        await onAdjustStock(editItem.productVariantId, Number(editForm.stockQuantity));
+        await onUpdateProduct(editItem, changes, Number(editForm.stockQuantity));
       }
       setEditItem(null);
     } catch (e: any) {
@@ -931,44 +896,16 @@ export function InventoryTable({
 
                 <Grid container spacing={2}>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={providerOptions}
-                      value={editForm.provider || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, provider: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, provider: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Proveedor / Marca" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Proveedor / Marca" options={formOptions.suppliers} value={editForm.supplierId} onChange={(supplierId) => setEditForm((prev) => ({ ...prev, supplierId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={departmentOptions}
-                      value={editForm.department || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, department: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, department: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Departamento" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Departamento" options={formOptions.departments} value={editForm.departmentId} onChange={(departmentId) => setEditForm((prev) => ({ ...prev, departmentId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={genreOptions}
-                      value={editForm.genre || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, genre: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, genre: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Categoría / Género" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Categoría / Género" options={formOptions.genres} value={editForm.genreId} onChange={(genreId) => setEditForm((prev) => ({ ...prev, genreId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={modelOptions}
-                      value={editForm.model || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, model: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, model: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Modelo" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Modelo" options={formOptions.models} value={editForm.modelId} onChange={(modelId) => setEditForm((prev) => ({ ...prev, modelId }))} />
                   </Grid>
                 </Grid>
 
@@ -992,27 +929,13 @@ export function InventoryTable({
                     />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 6 }}>
-                    <Autocomplete
-                      options={sizeOptions}
-                      value={editForm.size || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, size: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, size: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Talla / Medida" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Talla / Medida" options={formOptions.sizes} value={editForm.sizeId} onChange={(sizeId) => setEditForm((prev) => ({ ...prev, sizeId }))} />
                   </Grid>
                 </Grid>
 
                 <Grid container spacing={2}>
                   <Grid size={{ xs: 12, sm: 6 }}>
-                    <Autocomplete
-                      options={colorOptions}
-                      value={editForm.color || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, color: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, color: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Color" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Color" options={formOptions.colors} value={editForm.colorId} onChange={(colorId) => setEditForm((prev) => ({ ...prev, colorId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 6 }}>
                     <TextField
@@ -1020,7 +943,7 @@ export function InventoryTable({
                       fullWidth
                       value={editItem.barcodes?.join(', ') || 'N/A'}
                       disabled
-                      helperText="Lectura desde código escaneado"
+                      helperText="No se edita aquí"
                     />
                   </Grid>
                 </Grid>

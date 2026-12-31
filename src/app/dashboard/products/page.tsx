@@ -20,7 +20,7 @@ import apiClient from '@/lib/api-client';
 
 import { emptyCatalogQuery, useFilterOptions, usePagedList } from '@/components/dashboard/products/catalog-filters';
 import { getStock, ProductsTable, Product } from '@/components/dashboard/products/products-table';
-import { ProductDialog } from '@/components/dashboard/products/product-dialog';
+import { ProductDialog, ProductPayload } from '@/components/dashboard/products/product-dialog';
 
 const errorMessage = (err: any, fallback: string): string => err?.response?.data?.message || err?.response?.data?.title || fallback;
 
@@ -81,11 +81,7 @@ export default function ProductsPage(): React.JSX.Element {
     };
 
     // Throws on failure so the dialog stays open and shows what went wrong.
-    const handleSave = async (productData: Partial<Product>) => {
-        const payload = {
-            ...productData,
-            description: productData.name || productData.description || 'Producto',
-        };
+    const handleSave = async (payload: ProductPayload) => {
         try {
             if (selectedProduct) {
                 await apiClient.put(`/Products/${selectedProduct.id}`, payload);
