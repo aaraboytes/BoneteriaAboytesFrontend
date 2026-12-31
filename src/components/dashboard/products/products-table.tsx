@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import {
-  Autocomplete,
   Avatar,
   Box,
   Button,
@@ -12,6 +11,7 @@ import {
   Grid,
   IconButton,
   InputAdornment,
+  LinearProgress,
   Paper,
   Stack,
   Table,
@@ -30,6 +30,15 @@ import {
   PencilSimple as PencilIcon,
   Trash as TrashIcon,
 } from '@phosphor-icons/react';
+
+import {
+  CatalogQuery,
+  clearFilters,
+  countColumnFilters,
+  FilterOptions,
+  FilterSelect,
+  stockStatusOptions,
+} from './catalog-filters';
 
 export interface ProductVariant {
   id?: string;
@@ -63,7 +72,13 @@ export interface Product {
 }
 
 interface ProductsTableProps {
+  /** The current page only; searching and filtering happen on the server. */
   products: Product[];
+  totalCount: number;
+  loading: boolean;
+  query: CatalogQuery;
+  onQueryChange: (query: CatalogQuery) => void;
+  options: FilterOptions;
   onEdit: (product: Product) => void;
   onDelete: (id: number) => void;
   onAdd?: () => void;
@@ -123,7 +138,7 @@ function getColors(p: Product): string[] {
   return Array.from(colors);
 }
 
-function getStock(p: Product): number {
+export function getStock(p: Product): number {
   if (p.variants && Array.isArray(p.variants) && p.variants.length > 0) {
     let sum = 0;
     let hasInventory = false;
@@ -141,207 +156,25 @@ function getStock(p: Product): number {
   return p.quantity ?? 0;
 }
 
-function getSkus(p: Product): string[] {
-  const skus = new Set<string>();
-  if (p.sku) skus.add(p.sku);
-  if (p.variants && Array.isArray(p.variants)) {
-    p.variants.forEach((v) => {
-      if (v.sku) skus.add(v.sku);
-    });
-  }
-  return Array.from(skus);
-}
-
-function getBarcodes(p: Product): string[] {
-  const barcodes = new Set<string>();
-  if (p.barcodes && Array.isArray(p.barcodes)) {
-    p.barcodes.forEach((b) => barcodes.add(b));
-  }
-  if (p.variants && Array.isArray(p.variants)) {
-    p.variants.forEach((v) => {
-      if (v.barcodes && Array.isArray(v.barcodes)) {
-        v.barcodes.forEach((b: any) => {
-          const code = typeof b === 'object' ? b.barcode : b;
-          if (code) barcodes.add(code);
-        });
-      }
-    });
-  }
-  return Array.from(barcodes);
-}
-
-export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTableProps): React.JSX.Element {
-  // Global search autocomplete state
-  const [globalSearch, setGlobalSearch] = React.useState<string>('');
-
-  // Column Filters state
-  const [providerFilter, setProviderFilter] = React.useState<string | null>(null);
-  const [genreFilter, setGenreFilter] = React.useState<string | null>(null);
-  const [modelFilter, setModelFilter] = React.useState<string | null>(null);
-  const [sizeFilter, setSizeFilter] = React.useState<string | null>(null);
-  const [colorFilter, setColorFilter] = React.useState<string | null>(null);
-  const [stockStatusFilter, setStockStatusFilter] = React.useState<string | null>(null);
-
+export function ProductsTable({
+  products,
+  totalCount,
+  loading,
+  query,
+  onQueryChange,
+  options,
+  onEdit,
+  onDelete,
+  onAdd,
+}: ProductsTableProps): React.JSX.Element {
   const [filtersOpen, setFiltersOpen] = React.useState(false);
 
-  // Pagination
-  const [page, setPage] = React.useState(0);
-  const [rowsPerPage, setRowsPerPage] = React.useState(25);
+  // Any change to the search or the filters goes back to the first page.
+  const setFilter = (change: Partial<CatalogQuery>) => onQueryChange({ ...query, page: 0, ...change });
+  const handleClearFilters = () => onQueryChange(clearFilters(query));
 
-  // Dynamic filter options extraction
-  const providerOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      const prov = getProvider(p);
-      if (prov && prov !== 'Sin Proveedor') set.add(prov);
-    });
-    return Array.from(set).sort();
-  }, [products]);
-
-  const genreOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      const g = getGenre(p);
-      if (g && g !== 'N/A') set.add(g);
-    });
-    return Array.from(set).sort();
-  }, [products]);
-
-  const modelOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      const m = getModel(p);
-      if (m && m !== 'N/A') set.add(m);
-    });
-    return Array.from(set).sort();
-  }, [products]);
-
-  const sizeOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      getSizes(p).forEach((s) => set.add(s));
-    });
-    return Array.from(set).sort();
-  }, [products]);
-
-  const colorOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      getColors(p).forEach((c) => set.add(c));
-    });
-    return Array.from(set).sort();
-  }, [products]);
-
-  const stockStatusOptions = ['En Existencia (>0)', 'Poco Stock (1 - 5)', 'Sin Stock (0)'];
-
-  // Global search autocomplete options
-  const globalSearchOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    products.forEach((p) => {
-      const name = p.name || p.description;
-      if (name) set.add(name);
-      const prov = getProvider(p);
-      if (prov && prov !== 'Sin Proveedor') set.add(prov);
-      const mod = getModel(p);
-      if (mod && mod !== 'N/A') set.add(mod);
-      getSkus(p).forEach((s) => set.add(s));
-      getBarcodes(p).forEach((b) => set.add(b));
-      getColors(p).forEach((c) => set.add(c));
-      getSizes(p).forEach((s) => set.add(s));
-    });
-    return Array.from(set);
-  }, [products]);
-
-  // Filtering logic
-  const filteredProducts = React.useMemo(() => {
-    return products.filter((p) => {
-      // 1. Global Search Filter
-      if (globalSearch) {
-        const q = globalSearch.toLowerCase().trim();
-        const name = (p.name || p.description || '').toLowerCase();
-        const prov = getProvider(p).toLowerCase();
-        const mod = getModel(p).toLowerCase();
-        const skus = getSkus(p).map((s) => s.toLowerCase());
-        const barcodes = getBarcodes(p).map((b) => b.toLowerCase());
-        const colors = getColors(p).map((c) => c.toLowerCase());
-        const sizes = getSizes(p).map((s) => s.toLowerCase());
-
-        const matchesName = name.includes(q);
-        const matchesProv = prov.includes(q);
-        const matchesMod = mod.includes(q);
-        const matchesSku = skus.some((s) => s.includes(q));
-        const matchesBarcode = barcodes.some((b) => b.includes(q));
-        const matchesColor = colors.some((c) => c.includes(q));
-        const matchesSize = sizes.some((s) => s.includes(q));
-
-        if (!matchesName && !matchesProv && !matchesMod && !matchesSku && !matchesBarcode && !matchesColor && !matchesSize) {
-          return false;
-        }
-      }
-
-      // 2. Provider Filter
-      if (providerFilter) {
-        if (getProvider(p) !== providerFilter) return false;
-      }
-
-      // 3. Genre Filter
-      if (genreFilter) {
-        if (getGenre(p) !== genreFilter) return false;
-      }
-
-      // 4. Model Filter
-      if (modelFilter) {
-        if (getModel(p) !== modelFilter) return false;
-      }
-
-      // 5. Size Filter
-      if (sizeFilter) {
-        if (!getSizes(p).includes(sizeFilter)) return false;
-      }
-
-      // 6. Color Filter
-      if (colorFilter) {
-        if (!getColors(p).includes(colorFilter)) return false;
-      }
-
-      // 7. Stock Status Filter
-      if (stockStatusFilter) {
-        const stock = getStock(p);
-        if (stockStatusFilter === 'En Existencia (>0)' && stock <= 0) return false;
-        if (stockStatusFilter === 'Poco Stock (1 - 5)' && (stock <= 0 || stock > 5)) return false;
-        if (stockStatusFilter === 'Sin Stock (0)' && stock > 0) return false;
-      }
-
-      return true;
-    });
-  }, [products, globalSearch, providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter]);
-
-  // Paginated slice
-  const paginatedProducts = React.useMemo(() => {
-    return filteredProducts.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-  }, [filteredProducts, page, rowsPerPage]);
-
-  const handleClearFilters = () => {
-    setGlobalSearch('');
-    setProviderFilter(null);
-    setGenreFilter(null);
-    setModelFilter(null);
-    setSizeFilter(null);
-    setColorFilter(null);
-    setStockStatusFilter(null);
-    setPage(0);
-  };
-
-  const activeFiltersCount = [
-    globalSearch,
-    providerFilter,
-    genreFilter,
-    modelFilter,
-    sizeFilter,
-    colorFilter,
-    stockStatusFilter,
-  ].filter(Boolean).length;
-  const columnFiltersCount = [providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter].filter(Boolean).length;
+  const columnFiltersCount = countColumnFilters(query);
+  const hasFilters = columnFiltersCount > 0 || query.search !== '';
 
   return (
     <Stack spacing={3}>
@@ -350,48 +183,28 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
         <Stack spacing={2}>
           {/* Global Autocomplete Search Bar */}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center" justifyContent="space-between">
-            <Autocomplete
-              freeSolo
+            <TextField
               fullWidth
-              options={globalSearchOptions}
-              value={globalSearch}
-              onInputChange={(_, value) => {
-                setGlobalSearch(value || '');
-                setPage(0);
+              size="small"
+              value={query.search}
+              onChange={(e) => setFilter({ search: e.target.value })}
+              placeholder="Buscar por nombre, SKU, código de barras o proveedor"
+              slotProps={{
+                htmlInput: { 'aria-label': 'Buscar productos' },
+                input: {
+                  startAdornment: (
+                    <InputAdornment position="start">
+                      <SearchIcon size={20} color="var(--mui-palette-text-secondary)" />
+                    </InputAdornment>
+                  ),
+                  endAdornment: query.search ? (
+                    <IconButton size="small" aria-label="Borrar búsqueda" onClick={() => setFilter({ search: '' })}>
+                      <ClearIcon size={16} />
+                    </IconButton>
+                  ) : null,
+                },
               }}
-              renderInput={(params) => (
-                <TextField
-                  {...params}
-                  placeholder="Buscar por nombre, SKU, código de barras, proveedor, color o talla"
-                  inputProps={{ ...params.inputProps, 'aria-label': 'Buscar productos' }}
-                  variant="outlined"
-                  size="small"
-                  InputProps={{
-                    ...params.InputProps,
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchIcon size={20} color="var(--mui-palette-text-secondary)" />
-                      </InputAdornment>
-                    ),
-                    endAdornment: (
-                      <>
-                        {globalSearch && (
-                          <IconButton size="small" aria-label="Borrar búsqueda" onClick={() => setGlobalSearch('')}>
-                            <ClearIcon size={16} />
-                          </IconButton>
-                        )}
-                        {params.InputProps.endAdornment}
-                      </>
-                    ),
-                  }}
-                  sx={{
-                    '& .MuiOutlinedInput-root': {
-                      borderRadius: 2,
-                      bgcolor: 'background.neutral',
-                    },
-                  }}
-                />
-              )}
+              sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: 'background.neutral' } }}
             />
             <Button
               variant={columnFiltersCount > 0 ? 'contained' : 'outlined'}
@@ -403,7 +216,7 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
             >
               Filtros{columnFiltersCount > 0 ? ` (${columnFiltersCount})` : ''}
             </Button>
-            {activeFiltersCount > 0 && (
+            {hasFilters && (
               <Button variant="text" size="small" startIcon={<ClearIcon />} onClick={handleClearFilters} sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
                 Limpiar
               </Button>
@@ -414,94 +227,23 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
           <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'background.neutral' }}>
             <Stack spacing={1.5}>
               <Grid container spacing={1.5}>
-                {/* 1. Proveedor Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2.4 }}>
-                  <Autocomplete
-                    options={providerOptions}
-                    value={providerFilter}
-                    onChange={(_, val) => {
-                      setProviderFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Proveedor / Marca" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Proveedor / Marca" options={options.suppliers} value={query.supplierId} onChange={(supplierId) => setFilter({ supplierId })} />
                 </Grid>
-
-                {/* 2. Género Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-                  <Autocomplete
-                    options={genreOptions}
-                    value={genreFilter}
-                    onChange={(_, val) => {
-                      setGenreFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Género" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Género" options={options.genres} value={query.genreId} onChange={(genreId) => setFilter({ genreId })} />
                 </Grid>
-
-                {/* 3. Modelo Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-                  <Autocomplete
-                    options={modelOptions}
-                    value={modelFilter}
-                    onChange={(_, val) => {
-                      setModelFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Modelo" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Modelo" options={options.models} value={query.modelId} onChange={(modelId) => setFilter({ modelId })} />
                 </Grid>
-
-                {/* 4. Talla Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 1.8 }}>
-                  <Autocomplete
-                    options={sizeOptions}
-                    value={sizeFilter}
-                    onChange={(_, val) => {
-                      setSizeFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Talla" size="small" placeholder="Todas" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Talla" placeholder="Todas" options={options.sizes} value={query.sizeId} onChange={(sizeId) => setFilter({ sizeId })} />
                 </Grid>
-
-                {/* 5. Color Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 1.8 }}>
-                  <Autocomplete
-                    options={colorOptions}
-                    value={colorFilter}
-                    onChange={(_, val) => {
-                      setColorFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Color" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Color" options={options.colors} value={query.colorId} onChange={(colorId) => setFilter({ colorId })} />
                 </Grid>
-
-                {/* 6. Stock Status Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2 }}>
-                  <Autocomplete
-                    options={stockStatusOptions}
-                    value={stockStatusFilter}
-                    onChange={(_, val) => {
-                      setStockStatusFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Existencias" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Existencias" options={stockStatusOptions} value={query.stockStatus} onChange={(stockStatus) => setFilter({ stockStatus })} />
                 </Grid>
               </Grid>
             </Stack>
@@ -511,13 +253,12 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
       </Card>
 
       <Typography variant="body2" color="text.secondary" role="status">
-        {filteredProducts.length === products.length
-          ? `${products.length} ${products.length === 1 ? 'producto' : 'productos'}`
-          : `${filteredProducts.length} de ${products.length} productos`}
+        {`${totalCount.toLocaleString('es-MX')} ${totalCount === 1 ? 'producto' : 'productos'}`}
       </Typography>
 
       {/* Products Table Card */}
       <Card variant="outlined">
+        <Box sx={{ height: 4 }}>{loading ? <LinearProgress aria-label="Cargando productos" /> : null}</Box>
         <Box sx={{ overflowX: 'auto' }}>
           <Table sx={{ minWidth: '800px' }}>
             <TableHead>
@@ -531,7 +272,7 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
               </TableRow>
             </TableHead>
             <TableBody>
-              {paginatedProducts.map((product) => {
+              {products.map((product) => {
                 const displayName = product.name || product.description || 'Producto';
                 const firstLetter = displayName.length > 0 ? displayName.charAt(0).toUpperCase() : 'P';
                 const locations = product.mapLocation && Array.isArray(product.mapLocation) ? product.mapLocation : [];
@@ -620,20 +361,20 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
                   </TableRow>
                 );
               })}
-              {filteredProducts.length === 0 && (
+              {!loading && products.length === 0 && (
                 <TableRow>
                   <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
                     <Typography variant="body2" color="text.secondary">
-                      {activeFiltersCount > 0
+                      {hasFilters
                         ? 'No se encontraron productos con los filtros seleccionados.'
                         : 'Aún no hay productos en el catálogo.'}
                     </Typography>
-                    {activeFiltersCount === 0 && onAdd && (
+                    {!hasFilters && onAdd && (
                       <Button variant="contained" size="small" onClick={onAdd} sx={{ mt: 1.5 }}>
                         Agregar el primer producto
                       </Button>
                     )}
-                    {activeFiltersCount > 0 && (
+                    {hasFilters && (
                       <Button variant="text" size="small" onClick={handleClearFilters} sx={{ mt: 1 }}>
                         Limpiar Filtros
                       </Button>
@@ -648,14 +389,11 @@ export function ProductsTable({ products, onEdit, onDelete, onAdd }: ProductsTab
         {/* Pagination */}
         <TablePagination
           component="div"
-          count={filteredProducts.length}
-          page={page}
-          onPageChange={(_, newPage) => setPage(newPage)}
-          rowsPerPage={rowsPerPage}
-          onRowsPerPageChange={(e) => {
-            setRowsPerPage(parseInt(e.target.value, 10));
-            setPage(0);
-          }}
+          count={totalCount}
+          page={totalCount === 0 ? 0 : query.page}
+          onPageChange={(_, page) => onQueryChange({ ...query, page })}
+          rowsPerPage={query.pageSize}
+          onRowsPerPageChange={(e) => setFilter({ pageSize: parseInt(e.target.value, 10) })}
           rowsPerPageOptions={[10, 25, 50, 100]}
           labelRowsPerPage="Productos por página:"
           labelDisplayedRows={({ from, to, count }) => `${from}–${to} de ${count}`}

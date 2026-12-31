@@ -4,7 +4,8 @@ import * as React from 'react';
 import { Stack, Typography, Alert, Button, Snackbar } from '@mui/material';
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
-import { InventoryTable, InventoryItem } from '@/components/dashboard/inventory/inventory-table';
+import { emptyCatalogQuery, useFilterOptions, usePagedList } from '@/components/dashboard/products/catalog-filters';
+import { InventoryTable, InventoryItem, InventoryPageData, InventorySort } from '@/components/dashboard/inventory/inventory-table';
 import { StockTransferDialog } from '@/components/dashboard/inventory/stock-transfer-dialog';
 import { StockIntakeDialog } from '@/components/dashboard/inventory/stock-intake-dialog';
 import { StockWithdrawalDialog } from '@/components/dashboard/inventory/stock-withdrawal-dialog';
@@ -23,13 +24,24 @@ export interface StoreSimple {
 }
 
 export default function InventoryPage(): React.JSX.Element {
-  const [items, setItems] = React.useState<InventoryItem[]>([]);
   const [stores, setStores] = React.useState<StoreSimple[]>([]);
   const { user } = useUser();
   // 0 = not chosen yet: wait for the store list instead of assuming store 1 exists.
   const [selectedStoreId, setSelectedStoreId] = React.useState<number>(0);
-  const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const [query, setQuery] = React.useState(emptyCatalogQuery);
+  const [sort, setSort] = React.useState<InventorySort>({ sort: 'description', direction: 'asc' });
+  const { options, reloadOptions } = useFilterOptions();
+  const { data, loading, failed, reload } = usePagedList<InventoryItem, InventoryPageData>(
+    '/Inventory/paged',
+    query,
+    { storeId: selectedStoreId, ...sort },
+    selectedStoreId > 0
+  );
+  // Never show another store's rows while the newly chosen one loads.
+  const current = data && (data.items[0]?.storeId ?? selectedStoreId) === selectedStoreId ? data : null;
+  const items = current?.items ?? [];
+  const [storesLoading, setStoresLoading] = React.useState(true);
 
   // Dialog States
   const [transferDialogOpen, setTransferDialogOpen] = React.useState(false);
@@ -52,66 +64,24 @@ export default function InventoryPage(): React.JSX.Element {
         const own = res.data.find((st: StoreSimple) => st.id === user?.storeId);
         setSelectedStoreId((own ?? res.data[0]).id);
       } else {
-        setLoading(false);
         setError('No hay sucursales registradas todavía.');
       }
     } catch (err) {
       console.error('Failed to fetch stores', err);
-      setLoading(false);
       setError('No se pudo cargar la lista de sucursales.');
     }
+    setStoresLoading(false);
   };
 
-  const fetchInventory = async (storeId: number = selectedStoreId) => {
-    if (!storeId) return;
-    setLoading(true);
+  const refresh = () => {
     setError(null);
-
-    try {
-      const res = await apiClient.get(`/Inventory?storeId=${storeId}`);
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        setItems(res.data);
-      } else {
-        const prodRes = await apiClient.get('/Products');
-        const fallbackItems: InventoryItem[] = prodRes.data.map((p: any) => {
-          const v = p.variants && p.variants.length > 0 ? p.variants[0] : null;
-          return {
-            id: v ? v.id : String(p.id),
-            productVariantId: v ? v.id : String(p.id),
-            productId: p.id,
-            sku: v?.sku || `SKU-${p.id}`,
-            description: p.description,
-            provider: p.supplier?.name || 'Sin Proveedor',
-            department: p.department?.name || 'General',
-            genre: p.genre?.name || 'N/A',
-            model: p.model?.name || 'N/A',
-            size: v?.size?.name || 'N/A',
-            color: v?.color?.name || 'N/A',
-            price: p.price,
-            cost: p.cost,
-            stockQuantity:
-              v?.inventories?.find((inv: any) => inv.storeId === storeId)?.stockQuantity ?? 0,
-            barcodes: v?.barcodes ? v.barcodes.map((b: any) => b.barcode) : [],
-            mapLocation: p.mapLocation && Array.isArray(p.mapLocation) ? p.mapLocation : [],
-          };
-        });
-        setItems(fallbackItems);
-      }
-    } catch (err) {
-      console.error('Failed to fetch inventory from API', err);
-      setError('No se pudo cargar el inventario de esta sucursal. Lo que ves puede estar desactualizado.');
-    } finally {
-      setLoading(false);
-    }
+    reload();
+    reloadOptions();
   };
 
   React.useEffect(() => {
     fetchStores();
   }, []);
-
-  React.useEffect(() => {
-    fetchInventory(selectedStoreId);
-  }, [selectedStoreId]);
 
   const handleAdjustStock = async (variantId: string, newStock: number) => {
     const item = items.find((i) => i.productVariantId === variantId);
@@ -124,9 +94,7 @@ export default function InventoryPage(): React.JSX.Element {
         storeId: selectedStoreId,
         quantityDelta: delta,
       });
-      setItems((prev) =>
-        prev.map((i) => (i.productVariantId === variantId ? { ...i, stockQuantity: newStock } : i))
-      );
+      refresh();
     } catch (err: any) {
       // Keep showing the real stock: the server refused the change (e.g. it would go below zero).
       console.error('Failed to adjust stock on backend', err);
@@ -161,6 +129,11 @@ export default function InventoryPage(): React.JSX.Element {
         price: updatedItem.price,
         cost: updatedItem.cost,
         mapLocation: updatedItem.mapLocation,
+        // The API replaces the whole product: without these ids it would clear them.
+        supplierId: original.supplierId,
+        departmentId: original.departmentId,
+        genreId: original.genreId,
+        modelId: original.modelId,
       });
     } catch (err: any) {
       // Throwing keeps the edit dialog open with the reason, instead of showing the change as saved.
@@ -168,15 +141,13 @@ export default function InventoryPage(): React.JSX.Element {
       throw new Error(err?.response?.data?.message || 'No se pudieron guardar los datos del producto.');
     }
 
-    // 3. Update local state
-    setItems((prev) =>
-      prev.map((i) => (i.productVariantId === updatedItem.productVariantId ? { ...i, ...updatedItem } : i))
-    );
+    // 3. Reload: the row may move or change the summary
+    refresh();
   };
 
   const handleSuccessAction = (message: string) => {
     setToast({ open: true, message });
-    fetchInventory(selectedStoreId);
+    refresh();
   };
 
   return (
@@ -190,29 +161,42 @@ export default function InventoryPage(): React.JSX.Element {
         </Typography>
       </Stack>
 
-          {error && (
+          {(error || failed) && (
             <Alert
               severity="warning"
-              onClose={() => setError(null)}
+              onClose={error ? () => setError(null) : undefined}
               action={
                 selectedStoreId ? (
-                  <Button color="inherit" size="small" onClick={() => fetchInventory(selectedStoreId)}>
+                  <Button color="inherit" size="small" onClick={refresh}>
                     Reintentar
                   </Button>
                 ) : undefined
               }
             >
-              {error}
+              {error || 'No se pudo cargar el inventario de esta sucursal. Lo que ves puede estar desactualizado.'}
             </Alert>
           )}
 
           <InventoryTable
             items={items}
+            totalCount={current?.totalCount ?? 0}
+            summary={current?.summary}
+            query={query}
+            onQueryChange={setQuery}
+            sort={sort}
+            onSortChange={(next) => {
+              setSort(next);
+              setQuery((q) => ({ ...q, page: 0 }));
+            }}
+            options={options}
             stores={stores}
             selectedStoreId={selectedStoreId}
-            onStoreChange={(id) => setSelectedStoreId(id)}
-            loading={loading}
-            onRefresh={() => fetchInventory(selectedStoreId)}
+            onStoreChange={(id) => {
+              setSelectedStoreId(id);
+              setQuery((q) => ({ ...q, page: 0 }));
+            }}
+            loading={selectedStoreId ? loading : storesLoading}
+            onRefresh={refresh}
             onAdjustStock={handleAdjustStock}
             onUpdateProduct={handleUpdateProduct}
             onOpenTransfer={() => setTransferDialogOpen(true)}

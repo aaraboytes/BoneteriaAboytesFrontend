@@ -19,6 +19,7 @@ import {
   IconButton,
   InputAdornment,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Paper,
   Select,
@@ -58,6 +59,7 @@ export interface StoreMapDialogProps {
   open: boolean;
   onClose: () => void;
   items: InventoryItem[];
+  loading?: boolean;
   stores: { id: number; name: string; code: string; mapData?: string }[];
   selectedStoreId?: number;
   hoveredItem?: InventoryItem | null;
@@ -119,6 +121,7 @@ export function StoreMapDialog({
   open,
   onClose,
   items,
+  loading = false,
   stores,
   selectedStoreId,
   hoveredItem,
@@ -337,6 +340,8 @@ export function StoreMapDialog({
       </DialogTitle>
 
       <Divider />
+
+      {loading ? <LinearProgress aria-label="Cargando productos del mapa" /> : null}
 
       <DialogContent sx={{ p: 2.5, bgcolor: 'background.default' }}>
         <Grid container spacing={2.5} sx={{ height: '100%' }}>
