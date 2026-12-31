@@ -4,21 +4,17 @@ import * as React from 'react';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import Divider from '@mui/material/Divider';
-import IconButton from '@mui/material/IconButton';
-import Menu from '@mui/material/Menu';
-import MenuItem from '@mui/material/MenuItem';
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TablePagination from '@mui/material/TablePagination';
 import TableRow from '@mui/material/TableRow';
-import { DotsThreeVertical as DotsThreeVerticalIcon } from '@phosphor-icons/react/dist/ssr/DotsThreeVertical';
 import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import useMediaQuery from '@mui/material/useMediaQuery';
 import { useTheme } from '@mui/material/styles';
-import type { StaffRecord } from './staff-client';
+import type { StaffRecord, StoreOption } from './staff-client';
 import { Chip } from '@mui/material';
 
 interface StaffTableProps {
@@ -29,6 +25,8 @@ interface StaffTableProps {
   onPageChange?: (page: number) => void;
   onRowsPerPageChange?: (rowsPerPage: number) => void;
   onEdit?: (staffMember: StaffRecord) => void;
+  stores?: StoreOption[];
+  loading?: boolean;
 }
 
 const getRoleColor = (roleStr?: string): 'error' | 'warning' | 'secondary' | 'info' | 'success' | 'primary' => {
@@ -49,103 +47,87 @@ export function StaffTable({
   onPageChange,
   onRowsPerPageChange,
   onEdit,
+  stores = [],
+  loading = false,
 }: StaffTableProps): React.JSX.Element {
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+
+  const storeName = (row: StaffRecord) => stores.find((s) => s.id === row.storeId)?.name ?? 'Sin sucursal';
+  const emptyText = loading ? 'Cargando...' : 'No se encontraron empleados';
+
+  // Rows open the editor, with mouse or keyboard, only for users who can edit.
+  const rowProps = (row: StaffRecord) =>
+    onEdit
+      ? {
+          onClick: () => onEdit(row),
+          onKeyDown: (event: React.KeyboardEvent) => {
+            if (event.key === 'Enter') onEdit(row);
+          },
+          tabIndex: 0,
+        }
+      : {};
 
   return (
     <Card>
       <Box sx={{ overflowX: 'auto' }}>
         {isMobile ? (
           <Box sx={{ p: 2 }}>
-            <Stack spacing={2} divider={<Divider />}>
+            <Stack divider={<Divider />} spacing={2}>
               {rows.map((row) => (
                 <Box
                   key={row.id}
-                  onClick={() => onEdit?.(row)}
-                  sx={{
-                    p: 1,
-                    cursor: 'pointer',
-                    borderRadius: 1,
-                    '&:hover': { bgcolor: 'action.hover' },
-                  }}
+                  {...rowProps(row)}
+                  sx={{ p: 1, cursor: onEdit ? 'pointer' : 'default', borderRadius: 1, '&:hover': { bgcolor: 'action.hover' } }}
                 >
-                  <Stack direction="row" justifyContent="space-between" alignItems="flex-start" spacing={2}>
-                    <Stack spacing={1} sx={{ flexGrow: 1 }}>
-                      <Stack direction="row" spacing={1} alignItems="center">
-                        <Chip
-                          label={row.role}
-                          size="small"
-                          color={getRoleColor(row.role)}
-                          sx={{ fontWeight: 600 }}
-                        />
-                        <Typography variant="subtitle2" fontWeight={700}>
-                          #{row.id} {row.fullName}
-                        </Typography>
-                      </Stack>
-
-                      <Typography variant="body2" color="primary" fontWeight={600}>
-                        {row.specialty || 'No Specialty'}
+                  <Stack spacing={0.5}>
+                    <Stack alignItems="center" direction="row" justifyContent="space-between" spacing={1}>
+                      <Typography fontWeight={700} variant="subtitle2">
+                        {row.fullName}
                       </Typography>
-
-                      <Stack spacing={0.25}>
-                        <Typography variant="caption" color="text.secondary">
-                          Email: {row.email}
-                        </Typography>
-                        <Typography variant="caption" color="text.secondary">
-                          Tel: {row.telephone}
-                        </Typography>
-                      </Stack>
+                      <Chip color={getRoleColor(row.role)} label={row.role} size="small" sx={{ fontWeight: 600 }} />
                     </Stack>
+                    <Typography color="text.secondary" variant="caption">
+                      @{row.username} · {storeName(row)}
+                    </Typography>
                   </Stack>
                 </Box>
               ))}
             </Stack>
             {rows.length === 0 && (
               <Typography align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                No staff members found
+                {emptyText}
               </Typography>
             )}
           </Box>
         ) : (
-          <Table sx={{ minWidth: rows.length > 0 ? '800px' : 'auto' }}>
+          <Table>
             <TableHead>
               <TableRow>
-                <TableCell>ID</TableCell>
-                <TableCell>Role</TableCell>
-                <TableCell>Full Name</TableCell>
-                <TableCell>Username</TableCell>
-                <TableCell>Specialty</TableCell>
-                <TableCell>Email</TableCell>
-                <TableCell>Telephone</TableCell>
+                <TableCell>Nombre</TableCell>
+                <TableCell>Usuario</TableCell>
+                <TableCell>Rol</TableCell>
+                <TableCell>Sucursal</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.map((row) => (
-                <TableRow
-                  hover
-                  key={row.id}
-                  onClick={() => onEdit?.(row)}
-                  sx={{ cursor: 'pointer' }}
-                >
-                  <TableCell>{row.id}</TableCell>
-                  <TableCell>
-                    <Chip
-                      label={row.role}
-                      size="small"
-                      color={getRoleColor(row.role)}
-                      sx={{ fontWeight: 600 }}
-                    />
-                  </TableCell>
+                <TableRow hover key={row.id} {...rowProps(row)} sx={{ cursor: onEdit ? 'pointer' : 'default' }}>
                   <TableCell>{row.fullName}</TableCell>
-                  <TableCell sx={{ fontWeight: 700, color: 'primary.main' }}>
-                    @{row.username || row.fullName.toLowerCase().replace(/\s+/g, '')}
+                  <TableCell>@{row.username}</TableCell>
+                  <TableCell>
+                    <Chip color={getRoleColor(row.role)} label={row.role} size="small" sx={{ fontWeight: 600 }} />
                   </TableCell>
-                  <TableCell>{row.specialty || 'N/A'}</TableCell>
-                  <TableCell>{row.email}</TableCell>
-                  <TableCell>{row.telephone}</TableCell>
+                  <TableCell>{storeName(row)}</TableCell>
                 </TableRow>
               ))}
+              {rows.length === 0 && (
+                <TableRow>
+                  <TableCell align="center" colSpan={4} sx={{ color: 'text.secondary' }}>
+                    {emptyText}
+                  </TableCell>
+                </TableRow>
+              )}
             </TableBody>
           </Table>
         )}
@@ -153,9 +135,11 @@ export function StaffTable({
       <Divider />
       <TablePagination
         component="div"
+        labelDisplayedRows={({ from, to, count: total }) => `${from}-${to} de ${total}`}
+        labelRowsPerPage="Filas por página"
         count={count}
         onPageChange={(e, newPage) => onPageChange?.(newPage)}
-        onRowsPerPageChange={(e) => onRowsPerPageChange?.(parseInt(e.target.value, 10))}
+        onRowsPerPageChange={(e) => onRowsPerPageChange?.(Number.parseInt(e.target.value, 10))}
         page={page}
         rowsPerPage={rowsPerPage}
         rowsPerPageOptions={[5, 10, 25]}
