@@ -11,6 +11,8 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 import { Trash as TrashIcon } from '@phosphor-icons/react/dist/ssr/Trash';
 
+import { Kbd } from './kbd';
+
 export interface PaymentMethodOption {
   id: number;
   name: string;
@@ -34,14 +36,16 @@ export interface PaymentMethodsPanelProps {
   onMercadoPago?: (methodId: number, amount: number) => void;
   // Gives back a Mercado Pago charge that was collected but not sold yet.
   onRefundMercadoPago?: (payment: PaymentLine) => void;
+  // Way out when a collected charge can't be refunded from here.
+  onReleaseMercadoPago?: (payment: PaymentLine) => void;
 }
 
 const BILLS = [100, 200, 500];
 const isMercadoPago = (name: string | undefined): boolean => /mercado\s*pago/i.test(name ?? '');
-const isCash = (name: string | undefined): boolean => /efectivo|cash/i.test(name ?? '');
+export const isCash = (name: string | undefined): boolean => /efectivo|cash/i.test(name ?? '');
 const money = (n: number): string => `$${n.toFixed(2)}`;
 
-export function PaymentMethodsPanel({ methods, payments, onChange, amountDue, onMercadoPago, onRefundMercadoPago }: PaymentMethodsPanelProps): React.JSX.Element {
+export function PaymentMethodsPanel({ methods, payments, onChange, amountDue, onMercadoPago, onRefundMercadoPago, onReleaseMercadoPago }: PaymentMethodsPanelProps): React.JSX.Element {
   const totalReceived = payments.reduce((sum, p) => sum + (parseFloat(p.receivedAmount) || 0), 0);
   const remaining = Math.max(0, amountDue - totalReceived);
   const change = Math.max(0, totalReceived - amountDue);
@@ -69,13 +73,14 @@ export function PaymentMethodsPanel({ methods, payments, onChange, amountDue, on
     <Stack spacing={1.5}>
       <Typography variant="subtitle2">Forma de pago</Typography>
 
-      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap role="group" aria-label="Agregar forma de pago">
+      <Box role="group" aria-label="Agregar forma de pago" sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 1 }}>
         {activeMethods.map((method) => (
           <Button key={method.id} variant="outlined" size="medium" disabled={!canPay} onClick={() => (onMercadoPago && isMercadoPago(method.name) ? onMercadoPago(method.id, remaining) : addPayment(method.id))} sx={{ minHeight: 44 }}>
             {method.name}
+            {isCash(method.name) ? <Kbd>F4</Kbd> : null}
           </Button>
         ))}
-      </Stack>
+      </Box>
       {!canPay ? (
         <Typography variant="caption" color="text.secondary">
           Agrega productos para elegir cómo cobrar.
@@ -97,18 +102,14 @@ export function PaymentMethodsPanel({ methods, payments, onChange, amountDue, on
                 label="Monto recibido"
                 disabled={Boolean(payment.mercadoPagoOrderId)}
                 value={payment.receivedAmount}
+                data-cash-amount={isCash(method?.name) ? true : undefined}
                 onChange={(e) => updatePayment(payment.key, { receivedAmount: e.target.value })}
                 slotProps={{
                   htmlInput: { step: '0.01', min: 0 },
                   input: { startAdornment: <InputAdornment position="start">$</InputAdornment> },
                 }}
-                sx={{ width: 150 }}
+                sx={{ width: 140 }}
               />
-              {payment.mercadoPagoOrderId && onRefundMercadoPago ? (
-                <Button size="small" color="error" onClick={() => onRefundMercadoPago(payment)}>
-                  Reembolsar
-                </Button>
-              ) : null}
               <IconButton
                 aria-label={`Quitar pago con ${method?.name ?? 'método'}`}
                 disabled={Boolean(payment.mercadoPagoOrderId)}
@@ -118,6 +119,20 @@ export function PaymentMethodsPanel({ methods, payments, onChange, amountDue, on
                 <TrashIcon />
               </IconButton>
             </Stack>
+            {payment.mercadoPagoOrderId ? (
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                {onRefundMercadoPago ? (
+                  <Button size="small" color="error" onClick={() => onRefundMercadoPago(payment)}>
+                    Reembolsar
+                  </Button>
+                ) : null}
+                {onReleaseMercadoPago ? (
+                  <Button size="small" color="inherit" onClick={() => onReleaseMercadoPago(payment)}>
+                    ¿No se puede reembolsar?
+                  </Button>
+                ) : null}
+              </Stack>
+            ) : null}
             {isCash(method?.name) ? (
               <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
                 <Chip

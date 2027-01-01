@@ -20,11 +20,12 @@ export interface CustomerOption {
 export interface CustomerPickerProps {
   value: CustomerOption | null;
   onChange: (customer: CustomerOption | null) => void;
+  autoFocus?: boolean;
 }
 
 // Optional customer for the sale (loyalty points and tier discount), searched by name, RFC or number.
-export function CustomerPicker({ value, onChange }: CustomerPickerProps): React.JSX.Element {
-  const [inputValue, setInputValue] = React.useState('');
+export function CustomerPicker({ value, onChange, autoFocus }: CustomerPickerProps): React.JSX.Element {
+  const [inputValue, setInputValue] = React.useState(value?.name ?? '');
   const [options, setOptions] = React.useState<CustomerOption[]>([]);
   const [loading, setLoading] = React.useState(false);
 
@@ -54,7 +55,7 @@ export function CustomerPicker({ value, onChange }: CustomerPickerProps): React.
 
   return (
     <Autocomplete
-      sx={{ width: 300 }}
+      fullWidth
       options={options}
       loading={loading}
       filterOptions={(x) => x}
@@ -81,6 +82,7 @@ export function CustomerPicker({ value, onChange }: CustomerPickerProps): React.
         <TextField
           {...params}
           label="Cliente (opcional)"
+          autoFocus={autoFocus}
           size="small"
           InputProps={{
             ...params.InputProps,

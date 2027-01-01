@@ -51,22 +51,26 @@ function variantLabel(option: VariantOption): string {
 export interface ProductSearchFieldProps {
   storeId: number | '';
   onSelect: (option: VariantOption) => void;
+  disabled?: boolean;
+  // Lets the page focus the box (keyboard shortcut).
+  inputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
 // Searches the server as the cashier types (description, SKU or barcode at this store), so the
 // stock shown is current and the page doesn't load the whole catalog.
-export function ProductSearchField({ storeId, onSelect }: ProductSearchFieldProps): React.JSX.Element {
+export function ProductSearchField({ storeId, onSelect, disabled, inputRef: externalRef }: ProductSearchFieldProps): React.JSX.Element {
   const [inputValue, setInputValue] = React.useState('');
   const [options, setOptions] = React.useState<VariantOption[]>([]);
   const [loading, setLoading] = React.useState(false);
   const [message, setMessage] = React.useState<string | null>(null);
   const highlighted = React.useRef<VariantOption | null>(null);
-  const inputRef = React.useRef<HTMLInputElement>(null);
+  const ownRef = React.useRef<HTMLInputElement>(null);
+  const inputRef = externalRef ?? ownRef;
 
   // The cashier should be able to scan the next item without touching the mouse.
   React.useEffect(() => {
-    if (storeId) inputRef.current?.focus();
-  }, [storeId]);
+    if (storeId && !disabled) inputRef.current?.focus();
+  }, [storeId, disabled, inputRef]);
 
   React.useEffect(() => {
     const q = inputValue.trim();
@@ -176,8 +180,18 @@ export function ProductSearchField({ storeId, onSelect }: ProductSearchFieldProp
           label="Escanea o busca un producto"
           placeholder="Código de barras, nombre o SKU"
           error={Boolean(message)}
-          helperText={message ?? 'Escanea el código y se agrega solo, o escribe para buscar.'}
-          disabled={!storeId}
+          helperText={
+            message ?? (
+              <>
+                Escanea el código y se agrega solo, o escribe para buscar.
+                <Box component="span" sx={{ display: { xs: 'none', md: 'inline' } }}>
+                  {' '}
+                  Atajo: F2.
+                </Box>
+              </>
+            )
+          }
+          disabled={!storeId || disabled}
           slotProps={{
             input: {
               ...params.InputProps,
