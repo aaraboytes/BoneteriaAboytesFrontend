@@ -18,15 +18,17 @@ import {
 import { Plus as PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 import apiClient from '@/lib/api-client';
 
-import { ProductsTable, Product } from '@/components/dashboard/products/products-table';
+import { emptyCatalogQuery, useFilterOptions, usePagedList } from '@/components/dashboard/products/catalog-filters';
+import { getStock, ProductsTable, Product } from '@/components/dashboard/products/products-table';
 import { ProductDialog } from '@/components/dashboard/products/product-dialog';
 
 const errorMessage = (err: any, fallback: string): string => err?.response?.data?.message || err?.response?.data?.title || fallback;
 
 export default function ProductsPage(): React.JSX.Element {
-    const [products, setProducts] = React.useState<Product[]>([]);
-    const [loading, setLoading] = React.useState(true);
-    const [error, setError] = React.useState<string | null>(null);
+    const [query, setQuery] = React.useState(emptyCatalogQuery);
+    const { data, loading, failed, reload } = usePagedList<Product>('/Products/catalog', query);
+    const { options, reloadOptions } = useFilterOptions();
+    const products = data?.items ?? [];
     const [dialogOpen, setDialogOpen] = React.useState(false);
     const [selectedProduct, setSelectedProduct] = React.useState<Product | null>(null);
     const [toDelete, setToDelete] = React.useState<Product | null>(null);
@@ -34,25 +36,17 @@ export default function ProductsPage(): React.JSX.Element {
     const [deleteError, setDeleteError] = React.useState<string | null>(null);
     const [toast, setToast] = React.useState<string | null>(null);
 
-    const fetchProducts = async () => {
-        setLoading(true);
-        setError(null);
-        try {
-            const res = await apiClient.get('/Products');
-            if (Array.isArray(res.data)) {
-                setProducts(res.data);
-            }
-        } catch (err) {
-            console.error('Failed to fetch products', err);
-            setError('No se pudo cargar el catálogo de productos.');
-        } finally {
-            setLoading(false);
-        }
+    const refresh = () => {
+        reload();
+        reloadOptions();
     };
 
+    // Deleting the only row of the last page leaves it empty: go back one.
     React.useEffect(() => {
-        fetchProducts();
-    }, []);
+        if (!loading && data && data.items.length === 0 && data.totalCount > 0 && query.page > 0) {
+            setQuery((q) => ({ ...q, page: q.page - 1 }));
+        }
+    }, [data, loading, query.page]);
 
     const handleAdd = () => {
         setSelectedProduct(null);
@@ -77,10 +71,10 @@ export default function ProductsPage(): React.JSX.Element {
             await apiClient.delete(`/Products/${toDelete.id}`);
             setToast(`Producto "${toDelete.name || toDelete.description}" eliminado.`);
             setToDelete(null);
-            fetchProducts();
+            refresh();
         } catch (err) {
             console.error('Failed to delete product', err);
-            setDeleteError(errorMessage(err, 'No se pudo eliminar el producto. Puede tener ventas o movimientos registrados.'));
+            setDeleteError(errorMessage(err, 'No se pudo eliminar el producto. Inténtalo de nuevo.'));
         } finally {
             setDeleting(false);
         }
@@ -104,7 +98,7 @@ export default function ProductsPage(): React.JSX.Element {
         }
         setDialogOpen(false);
         setToast(selectedProduct ? 'Cambios guardados.' : 'Producto agregado.');
-        fetchProducts();
+        refresh();
     };
 
     return (
@@ -121,25 +115,35 @@ export default function ProductsPage(): React.JSX.Element {
                 </Button>
             </Stack>
 
-            {error && (
+            {failed && (
                 <Alert
                     severity="error"
                     action={
-                        <Button color="inherit" size="small" onClick={fetchProducts}>
+                        <Button color="inherit" size="small" onClick={refresh}>
                             Reintentar
                         </Button>
                     }
                 >
-                    {error}
+                    No se pudo cargar el catálogo de productos.
                 </Alert>
             )}
 
-            {loading ? (
+            {data === null && loading ? (
                 <Box sx={{ display: 'flex', justifyContent: 'center', py: 8 }} role="status" aria-label="Cargando productos">
                     <CircularProgress />
                 </Box>
             ) : (
-                <ProductsTable products={products} onEdit={handleEdit} onDelete={askDelete} onAdd={handleAdd} />
+                <ProductsTable
+                    products={products}
+                    totalCount={data?.totalCount ?? 0}
+                    loading={loading}
+                    query={query}
+                    onQueryChange={setQuery}
+                    options={options}
+                    onEdit={handleEdit}
+                    onDelete={askDelete}
+                    onAdd={handleAdd}
+                />
             )}
 
             <ProductDialog open={dialogOpen} product={selectedProduct} onClose={() => setDialogOpen(false)} onSave={handleSave} />
@@ -148,8 +152,14 @@ export default function ProductsPage(): React.JSX.Element {
                 <DialogTitle>¿Eliminar este producto?</DialogTitle>
                 <DialogContent>
                     <DialogContentText>
-                        Se eliminará <strong>{toDelete?.name || toDelete?.description}</strong> del catálogo. Esta acción no se puede deshacer.
+                        <strong>{toDelete?.name || toDelete?.description}</strong> se archivará: dejará de aparecer en el catálogo y en el
+                        inventario y ya no se podrá vender. Sus ventas y movimientos se conservan.
                     </DialogContentText>
+                    {toDelete && getStock(toDelete) > 0 ? (
+                        <Alert severity="warning" sx={{ mt: 2 }}>
+                            Todavía tiene {getStock(toDelete)} en existencia.
+                        </Alert>
+                    ) : null}
                     {deleteError ? (
                         <Alert severity="error" sx={{ mt: 2 }}>
                             {deleteError}

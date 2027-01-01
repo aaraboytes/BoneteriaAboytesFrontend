@@ -22,6 +22,7 @@ import {
   IconButton,
   InputAdornment,
   InputLabel,
+  LinearProgress,
   MenuItem,
   Paper,
   Select,
@@ -41,6 +42,14 @@ import {
   Typography,
 } from '@mui/material';
 import apiClient from '@/lib/api-client';
+import {
+  CatalogQuery,
+  clearFilters,
+  countColumnFilters,
+  FilterOptions,
+  FilterSelect,
+  stockStatusOptions,
+} from '../products/catalog-filters';
 import { MapLocationPicker } from '../products/map-location-picker';
 import { StoreMapDialog } from './store-map-dialog';
 import {
@@ -76,11 +85,42 @@ export interface InventoryItem {
   cost: number;
   stockQuantity: number;
   barcodes?: string[];
-  mapLocation?: string[];
+storeId?: number;
+    mapLocation?: string[];
+  supplierId?: number | null;
+  departmentId?: number | null;
+  genreId?: number | null;
+  modelId?: number | null;
+}
+
+export interface InventorySummary {
+  totalSkus: number;
+  totalUnits: number;
+  lowStockCount: number;
+  outOfStockCount: number;
+}
+
+export interface InventoryPageData {
+  items: InventoryItem[];
+  totalCount: number;
+  summary: InventorySummary;
+}
+
+export interface InventorySort {
+  sort: 'sku' | 'description' | 'provider' | 'genre' | 'model' | 'size' | 'color' | 'price' | 'stockQuantity';
+  direction: 'asc' | 'desc';
 }
 
 interface InventoryTableProps {
+  /** The current page only; searching, filtering and sorting happen on the server. */
   items: InventoryItem[];
+  totalCount: number;
+  summary?: InventorySummary;
+  query: CatalogQuery;
+  onQueryChange: (query: CatalogQuery) => void;
+  sort: InventorySort;
+  onSortChange: (sort: InventorySort) => void;
+  options: FilterOptions;
   stores?: { id: number; name: string; code: string }[];
   selectedStoreId?: number;
   onStoreChange?: (storeId: number) => void;
@@ -94,10 +134,17 @@ interface InventoryTableProps {
   onOpenMissing?: () => void;
 }
 
-type Order = 'asc' | 'desc';
+const noSummary: InventorySummary = { totalSkus: 0, totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 };
 
 export function InventoryTable({
   items,
+  totalCount,
+  summary = noSummary,
+  query,
+  onQueryChange,
+  sort,
+  onSortChange,
+  options,
   stores = [],
   selectedStoreId,
   onStoreChange,
@@ -114,17 +161,6 @@ export function InventoryTable({
   const [mapDialogOpen, setMapDialogOpen] = React.useState<boolean>(false);
   const [hoveredItem, setHoveredItem] = React.useState<InventoryItem | null>(null);
 
-  // Global search autocomplete state
-  const [globalSearch, setGlobalSearch] = React.useState<string>('');
-
-  // Column Filters state
-  const [descriptionFilter, setDescriptionFilter] = React.useState<string>('');
-  const [providerFilter, setProviderFilter] = React.useState<string | null>(null);
-  const [genreFilter, setGenreFilter] = React.useState<string | null>(null);
-  const [modelFilter, setModelFilter] = React.useState<string | null>(null);
-  const [sizeFilter, setSizeFilter] = React.useState<string | null>(null);
-  const [colorFilter, setColorFilter] = React.useState<string | null>(null);
-  const [stockStatusFilter, setStockStatusFilter] = React.useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
 
@@ -160,270 +196,54 @@ export function InventoryTable({
     mapLocation: [],
   });
 
-  const [mapLocationOptions, setMapLocationOptions] = React.useState<string[]>([]);
+  // The map shows where every product is, so it loads the whole inventory, only when opened.
+  const [mapItems, setMapItems] = React.useState<InventoryItem[]>([]);
+  const [mapLoading, setMapLoading] = React.useState(false);
 
   React.useEffect(() => {
-    const fetchMapLocations = async () => {
-      try {
-        const res = await apiClient.get('/Stores');
-        const storeList = res.data || [];
-        const set = new Set<string>();
-
-        storeList.forEach((s: any) => {
-          if (s.mapData) {
-            try {
-              const parsed = JSON.parse(s.mapData);
-              const objects = parsed.objects || [];
-              objects.forEach((obj: any) => {
-                if (obj.customName) set.add(obj.customName);
-                if (obj.text && typeof obj.text === 'string' && obj.text.trim().length > 0) {
-                  set.add(obj.text.trim());
-                }
-              });
-            } catch (e) {}
-          }
-        });
-
-        if (set.size === 0) {
-          ['CAJA', 'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'C1', 'C2', 'C3', 'C4', 'C5'].forEach((l) => set.add(l));
-        }
-
-        setMapLocationOptions(Array.from(set));
-      } catch (err) {
-        setMapLocationOptions(['CAJA', 'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'C1', 'C2', 'C3', 'C4', 'C5']);
-      }
+    if (!mapDialogOpen || !selectedStoreId) return;
+    let stale = false;
+    setMapItems([]);
+    setMapLoading(true);
+    apiClient
+      .get(`/Inventory?storeId=${selectedStoreId}`)
+      .then((res) => {
+        if (!stale) setMapItems(res.data);
+      })
+      .catch((err) => console.error('Failed to load the inventory for the map', err))
+      .finally(() => {
+        if (!stale) setMapLoading(false);
+      });
+    return () => {
+      stale = true;
     };
-
-    fetchMapLocations();
-  }, []);
-
-  // Sorting & Pagination
-  const [orderBy, setOrderBy] = React.useState<keyof InventoryItem>('description');
-  const [order, setOrder] = React.useState<Order>('asc');
-  const [page, setPage] = React.useState(0);
-  const [rowsPerPage, setRowsPerPage] = React.useState(25);
+  }, [mapDialogOpen, selectedStoreId]);
 
   // Stock Adjustment Dialog Modal
   const [adjustItem, setAdjustItem] = React.useState<InventoryItem | null>(null);
   const [newStockVal, setNewStockVal] = React.useState<number>(0);
   const [adjusting, setAdjusting] = React.useState(false);
 
-  // Backend suppliers list
-  const [backendSuppliers, setBackendSuppliers] = React.useState<Array<{ id: number; name: string }>>([]);
+  // Choices for the edit form and the filters come from the whole catalog.
+  const names = (list: { name: string }[]) => Array.from(new Set(list.map((o) => o.name)));
+  const providerOptions = names(options.suppliers);
+  const departmentOptions = names(options.departments);
+  const genreOptions = names(options.genres);
+  const modelOptions = names(options.models);
+  const sizeOptions = names(options.sizes);
+  const colorOptions = names(options.colors);
 
-  React.useEffect(() => {
-    apiClient
-      .get('/Suppliers')
-      .then((res) => {
-        if (Array.isArray(res.data)) {
-          setBackendSuppliers(res.data);
-        }
-      })
-      .catch((err) => console.error('Failed to fetch backend suppliers:', err));
-  }, []);
-
-  // Extract unique values for column autocomplete dropdowns
-  const providerOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    backendSuppliers.forEach((s) => {
-      if (s.name) set.add(s.name);
-    });
-    items.forEach((i) => {
-      if (i.provider && i.provider !== 'Sin Proveedor') set.add(i.provider);
-    });
-    return Array.from(set).sort();
-  }, [items, backendSuppliers]);
-
-  const departmentOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.department && i.department !== 'General' && i.department !== 'N/A') set.add(i.department);
-    });
-    return Array.from(set).sort();
-  }, [items]);
-
-  const genreOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.genre && i.genre !== 'N/A') set.add(i.genre);
-    });
-    return Array.from(set).sort();
-  }, [items]);
-
-  const modelOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.model && i.model !== 'N/A') set.add(i.model);
-    });
-    return Array.from(set).sort();
-  }, [items]);
-
-  const sizeOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.size && i.size !== 'N/A') set.add(i.size);
-    });
-    return Array.from(set).sort();
-  }, [items]);
-
-  const colorOptions = React.useMemo(() => {
-    const set = new Set<string>();
-    items.forEach((i) => {
-      if (i.color && i.color !== 'N/A') set.add(i.color);
-    });
-    return Array.from(set).sort();
-  }, [items]);
-
-  const stockStatusOptions = ['En Existencia (>0)', 'Poco Stock (1 - 5)', 'Sin Stock (0)'];
-
-  // Global search autocomplete options
-  const globalSearchOptions = React.useMemo(() => {
-    const optionsSet = new Set<string>();
-    items.slice(0, 1500).forEach((i) => {
-      if (i.description) optionsSet.add(i.description);
-      if (i.provider && i.provider !== 'Sin Proveedor') optionsSet.add(i.provider);
-      if (i.model && i.model !== 'N/A') optionsSet.add(i.model);
-      if (i.sku) optionsSet.add(i.sku);
-      if (i.barcodes) i.barcodes.forEach((b) => optionsSet.add(b));
-    });
-    return Array.from(optionsSet);
-  }, [items]);
-
-  // Filtered dataset logic
-  const filteredItems = React.useMemo(() => {
-    return items.filter((item) => {
-      // 1. Global Search Filter
-      if (globalSearch) {
-        const q = globalSearch.toLowerCase().trim();
-        const matchesDesc = item.description?.toLowerCase().includes(q);
-        const matchesProvider = item.provider?.toLowerCase().includes(q);
-        const matchesModel = item.model?.toLowerCase().includes(q);
-        const matchesSku = item.sku?.toLowerCase().includes(q);
-        const matchesColor = item.color?.toLowerCase().includes(q);
-        const matchesSize = item.size?.toLowerCase().includes(q);
-        const matchesBarcode = item.barcodes?.some((b) => b.toLowerCase().includes(q));
-        if (!matchesDesc && !matchesProvider && !matchesModel && !matchesSku && !matchesColor && !matchesSize && !matchesBarcode) {
-          return false;
-        }
-      }
-
-      // 2. Column Description Filter
-      if (descriptionFilter) {
-        if (!item.description.toLowerCase().includes(descriptionFilter.toLowerCase())) {
-          return false;
-        }
-      }
-
-      // 3. Column Provider Filter
-      if (providerFilter) {
-        if (item.provider !== providerFilter) return false;
-      }
-
-      // 4. Column Genre Filter
-      if (genreFilter) {
-        if (item.genre !== genreFilter) return false;
-      }
-
-      // 5. Column Model Filter
-      if (modelFilter) {
-        if (item.model !== modelFilter) return false;
-      }
-
-      // 6. Column Size Filter
-      if (sizeFilter) {
-        if (item.size !== sizeFilter) return false;
-      }
-
-      // 7. Column Color Filter
-      if (colorFilter) {
-        if (item.color !== colorFilter) return false;
-      }
-
-      // 8. Column Stock Status Filter
-      if (stockStatusFilter) {
-        if (stockStatusFilter === 'En Existencia (>0)' && item.stockQuantity <= 0) return false;
-        if (stockStatusFilter === 'Poco Stock (1 - 5)' && (item.stockQuantity <= 0 || item.stockQuantity > 5)) return false;
-        if (stockStatusFilter === 'Sin Stock (0)' && item.stockQuantity > 0) return false;
-      }
-
-      return true;
-    });
-  }, [items, globalSearch, descriptionFilter, providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter]);
-
-  // Sorting
-  const sortedItems = React.useMemo(() => {
-    return [...filteredItems].sort((a, b) => {
-      const aVal = a[orderBy] ?? '';
-      const bVal = b[orderBy] ?? '';
-
-      if (typeof aVal === 'number' && typeof bVal === 'number') {
-        return order === 'asc' ? aVal - bVal : bVal - aVal;
-      }
-
-      const strA = String(aVal).toLowerCase();
-      const strB = String(bVal).toLowerCase();
-      if (strA < strB) return order === 'asc' ? -1 : 1;
-      if (strA > strB) return order === 'asc' ? 1 : -1;
-      return 0;
-    });
-  }, [filteredItems, orderBy, order]);
-
-  // Paginated slice
-  const paginatedItems = React.useMemo(() => {
-    return sortedItems.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage);
-  }, [sortedItems, page, rowsPerPage]);
-
-  const handleSort = (property: keyof InventoryItem) => {
-    const isAsc = orderBy === property && order === 'asc';
-    setOrder(isAsc ? 'desc' : 'asc');
-    setOrderBy(property);
+  const handleSort = (property: InventorySort['sort']) => {
+    const isAsc = sort.sort === property && sort.direction === 'asc';
+    onSortChange({ sort: property, direction: isAsc ? 'desc' : 'asc' });
   };
 
-  const handleClearFilters = () => {
-    setGlobalSearch('');
-    setDescriptionFilter('');
-    setProviderFilter(null);
-    setGenreFilter(null);
-    setModelFilter(null);
-    setSizeFilter(null);
-    setColorFilter(null);
-    setStockStatusFilter(null);
-    setPage(0);
-  };
+  // Any change to the search or the filters goes back to the first page.
+  const setFilter = (change: Partial<CatalogQuery>) => onQueryChange({ ...query, page: 0, ...change });
+  const handleClearFilters = () => onQueryChange(clearFilters(query));
 
-  const activeFiltersCount = [
-    globalSearch,
-    descriptionFilter,
-    providerFilter,
-    genreFilter,
-    modelFilter,
-    sizeFilter,
-    colorFilter,
-    stockStatusFilter,
-  ].filter(Boolean).length;
-
-  // Inventory Summary Metrics
-  const summaryMetrics = React.useMemo(() => {
-    let totalUnits = 0;
-    let lowStockCount = 0;
-    let outOfStockCount = 0;
-    let totalValuation = 0;
-
-    items.forEach((item) => {
-      totalUnits += item.stockQuantity;
-      if (item.stockQuantity === 0) outOfStockCount++;
-      else if (item.stockQuantity <= 5) lowStockCount++;
-      totalValuation += item.stockQuantity * item.price;
-    });
-
-    return {
-      totalSkus: items.length,
-      totalUnits,
-      lowStockCount,
-      outOfStockCount,
-      totalValuation,
-    };
-  }, [items]);
+  const columnFiltersCount = countColumnFilters(query);
+  const hasFilters = columnFiltersCount > 0 || query.search !== '';
 
   const handleOpenEdit = (item: InventoryItem) => {
     setEditItem(item);
@@ -546,158 +366,67 @@ export function InventoryTable({
 
           {/* Global Autocomplete Search Bar (Full Width below store dropdown & buttons) */}
           <Stack direction="row" spacing={1.5} alignItems="center">
-          <Autocomplete
-            freeSolo
+          <TextField
             fullWidth
-            options={globalSearchOptions}
-            value={globalSearch}
-            onInputChange={(_, value) => {
-              setGlobalSearch(value || '');
-              setPage(0);
+            size="small"
+            value={query.search}
+            onChange={(e) => setFilter({ search: e.target.value })}
+            placeholder="Buscar por nombre, SKU, código de barras o proveedor"
+            slotProps={{
+              htmlInput: { 'aria-label': 'Buscar en el inventario' },
+              input: {
+                startAdornment: (
+                  <InputAdornment position="start">
+                    <SearchIcon size={20} color="var(--mui-palette-text-secondary)" />
+                  </InputAdornment>
+                ),
+                endAdornment: query.search ? (
+                  <IconButton size="small" aria-label="Borrar búsqueda" onClick={() => setFilter({ search: '' })}>
+                    <ClearIcon size={16} />
+                  </IconButton>
+                ) : null,
+              },
             }}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                placeholder="Buscar por nombre, SKU, código de barras, proveedor, color o talla"
-                inputProps={{ ...params.inputProps, 'aria-label': 'Buscar en el inventario' }}
-                variant="outlined"
-                size="small"
-                InputProps={{
-                  ...params.InputProps,
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <SearchIcon size={20} color="var(--mui-palette-text-secondary)" />
-                    </InputAdornment>
-                  ),
-                  endAdornment: (
-                    <>
-                      {globalSearch && (
-                        <IconButton size="small" aria-label="Borrar búsqueda" onClick={() => setGlobalSearch('')}>
-                          <ClearIcon size={16} />
-                        </IconButton>
-                      )}
-                      {params.InputProps.endAdornment}
-                    </>
-                  ),
-                }}
-                sx={{
-                  '& .MuiOutlinedInput-root': {
-                    borderRadius: 2,
-                    bgcolor: 'background.neutral',
-                  },
-                }}
-              />
-            )}
+            sx={{ '& .MuiOutlinedInput-root': { borderRadius: 2, bgcolor: 'background.neutral' } }}
           />
 
           <Button
-            variant={[providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter].some(Boolean) ? 'contained' : 'outlined'}
+            variant={columnFiltersCount > 0 ? 'contained' : 'outlined'}
             startIcon={<FilterIcon />}
             onClick={() => setFiltersOpen((o) => !o)}
             aria-expanded={filtersOpen}
             sx={{ borderRadius: 2, whiteSpace: 'nowrap', flexShrink: 0 }}
           >
-            Filtros{[providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter].filter(Boolean).length > 0 ? ` (${[providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter].filter(Boolean).length})` : ''}
+            Filtros{columnFiltersCount > 0 ? ` (${columnFiltersCount})` : ''}
           </Button>
-          {activeFiltersCount > 0 && (
+          {hasFilters && (
             <Button variant="text" startIcon={<ClearIcon />} onClick={handleClearFilters} sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
               Limpiar
             </Button>
           )}
           </Stack>
 
-          <Collapse in={filtersOpen || [providerFilter, genreFilter, modelFilter, sizeFilter, colorFilter, stockStatusFilter].some(Boolean)} unmountOnExit>
+          <Collapse in={filtersOpen || columnFiltersCount > 0} unmountOnExit>
           <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, bgcolor: 'background.neutral' }}>
             <Stack spacing={1.5}>
               <Grid container spacing={1.5}>
-                {/* 1. Proveedor Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2.2 }}>
-                  <Autocomplete
-                    options={providerOptions}
-                    value={providerFilter}
-                    onChange={(_, val) => {
-                      setProviderFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Proveedor / Marca" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Proveedor / Marca" options={options.suppliers} value={query.supplierId} onChange={(supplierId) => setFilter({ supplierId })} />
                 </Grid>
-
-                {/* 2. Género Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 1.8 }}>
-                  <Autocomplete
-                    options={genreOptions}
-                    value={genreFilter}
-                    onChange={(_, val) => {
-                      setGenreFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Género" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Género" options={options.genres} value={query.genreId} onChange={(genreId) => setFilter({ genreId })} />
                 </Grid>
-
-                {/* 3. Modelo Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 1.8 }}>
-                  <Autocomplete
-                    options={modelOptions}
-                    value={modelFilter}
-                    onChange={(_, val) => {
-                      setModelFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Modelo" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Modelo" options={options.models} value={query.modelId} onChange={(modelId) => setFilter({ modelId })} />
                 </Grid>
-
-                {/* 4. Talla Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 1.8 }}>
-                  <Autocomplete
-                    options={sizeOptions}
-                    value={sizeFilter}
-                    onChange={(_, val) => {
-                      setSizeFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Talla" size="small" placeholder="Todas" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Talla" placeholder="Todas" options={options.sizes} value={query.sizeId} onChange={(sizeId) => setFilter({ sizeId })} />
                 </Grid>
-
-                {/* 5. Color Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2.2 }}>
-                  <Autocomplete
-                    options={colorOptions}
-                    value={colorFilter}
-                    onChange={(_, val) => {
-                      setColorFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Color" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Color" options={options.colors} value={query.colorId} onChange={(colorId) => setFilter({ colorId })} />
                 </Grid>
-
-                {/* 6. Stock Status Autocomplete Filter */}
                 <Grid size={{ xs: 12, sm: 6, md: 2.2 }}>
-                  <Autocomplete
-                    options={stockStatusOptions}
-                    value={stockStatusFilter}
-                    onChange={(_, val) => {
-                      setStockStatusFilter(val);
-                      setPage(0);
-                    }}
-                    renderInput={(params) => (
-                      <TextField {...params} label="Existencias" size="small" placeholder="Todos" variant="outlined" />
-                    )}
-                  />
+                  <FilterSelect label="Existencias" options={stockStatusOptions} value={query.stockStatus} onChange={(stockStatus) => setFilter({ stockStatus })} />
                 </Grid>
               </Grid>
             </Stack>
@@ -728,7 +457,7 @@ export function InventoryTable({
                     Productos (SKU)
                   </Typography>
                   <Typography variant="h5" fontWeight={700}>
-                    {summaryMetrics.totalSkus.toLocaleString()}
+                    {summary.totalSkus.toLocaleString('es-MX')}
                   </Typography>
                 </Box>
               </Stack>
@@ -756,7 +485,7 @@ export function InventoryTable({
                     UNIDADES EN INVENTARIO
                   </Typography>
                   <Typography variant="h5" fontWeight={700}>
-                    {summaryMetrics.totalUnits.toLocaleString()}
+                    {summary.totalUnits.toLocaleString('es-MX')}
                   </Typography>
                 </Box>
               </Stack>
@@ -783,8 +512,8 @@ export function InventoryTable({
                   <Typography variant="caption" color="text.secondary" fontWeight={600}>
                     Poco stock (≤ 5) / Agotados
                   </Typography>
-                  <Typography variant="h5" fontWeight={700} color={summaryMetrics.outOfStockCount > 0 ? 'error.main' : 'warning.main'}>
-                    {summaryMetrics.lowStockCount} / {summaryMetrics.outOfStockCount}
+                  <Typography variant="h5" fontWeight={700} color={summary.outOfStockCount > 0 ? 'error.main' : 'warning.main'}>
+                    {summary.lowStockCount} / {summary.outOfStockCount}
                   </Typography>
                 </Box>
               </Stack>
@@ -794,24 +523,25 @@ export function InventoryTable({
       </Grid>
 
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap role="group" aria-label="Filtrar por existencias" alignItems="center">
-        <Chip clickable aria-pressed={stockStatusFilter === null} label={`Todos (${summaryMetrics.totalSkus})`} color={stockStatusFilter === null ? 'primary' : 'default'} onClick={() => { setStockStatusFilter(null); setPage(0); }} />
-        <Chip clickable aria-pressed={stockStatusFilter === 'Poco Stock (1 - 5)'} label={`Poco stock (${summaryMetrics.lowStockCount})`} color={stockStatusFilter === 'Poco Stock (1 - 5)' ? 'warning' : 'default'} onClick={() => { setStockStatusFilter('Poco Stock (1 - 5)'); setPage(0); }} />
-        <Chip clickable aria-pressed={stockStatusFilter === 'Sin Stock (0)'} label={`Agotados (${summaryMetrics.outOfStockCount})`} color={stockStatusFilter === 'Sin Stock (0)' ? 'error' : 'default'} onClick={() => { setStockStatusFilter('Sin Stock (0)'); setPage(0); }} />
+        <Chip clickable aria-pressed={query.stockStatus === null} label={`Todos (${summary.totalSkus})`} color={query.stockStatus === null ? 'primary' : 'default'} onClick={() => setFilter({ stockStatus: null })} />
+        <Chip clickable aria-pressed={query.stockStatus === 'low'} label={`Poco stock (${summary.lowStockCount})`} color={query.stockStatus === 'low' ? 'warning' : 'default'} onClick={() => setFilter({ stockStatus: 'low' })} />
+        <Chip clickable aria-pressed={query.stockStatus === 'out'} label={`Agotados (${summary.outOfStockCount})`} color={query.stockStatus === 'out' ? 'error' : 'default'} onClick={() => setFilter({ stockStatus: 'out' })} />
         <Typography variant="body2" color="text.secondary" role="status" sx={{ ml: 1 }}>
-          {sortedItems.length === items.length ? `${items.length} artículos` : `${sortedItems.length} de ${items.length} artículos`}
+          {totalCount === summary.totalSkus ? `${totalCount} artículos` : `${totalCount} de ${summary.totalSkus} artículos`}
         </Typography>
       </Stack>
 
       {/* Main Inventory Data Table */}
       <Card variant="outlined" sx={{ borderRadius: 2 }}>
+        <Box sx={{ height: 4 }}>{loading ? <LinearProgress aria-label="Cargando inventario" /> : null}</Box>
         <TableContainer sx={{ maxHeight: 680, overflowX: 'auto' }}>
           <Table stickyHeader size="medium" sx={{ minWidth: 1050 }}>
             <TableHead>
               <TableRow>
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
-                    active={orderBy === 'sku'}
-                    direction={orderBy === 'sku' ? order : 'asc'}
+                    active={sort.sort === 'sku'}
+                    direction={sort.sort === 'sku' ? sort.direction : 'asc'}
                     onClick={() => handleSort('sku')}
                   >
                     SKU / ID
@@ -820,8 +550,8 @@ export function InventoryTable({
 
                 <TableCell style={{ width: '28%' }}>
                   <TableSortLabel
-                    active={orderBy === 'description'}
-                    direction={orderBy === 'description' ? order : 'asc'}
+                    active={sort.sort === 'description'}
+                    direction={sort.sort === 'description' ? sort.direction : 'asc'}
                     onClick={() => handleSort('description')}
                   >
                     Producto
@@ -830,8 +560,8 @@ export function InventoryTable({
 
                 <TableCell style={{ width: '16%' }}>
                   <TableSortLabel
-                    active={orderBy === 'provider'}
-                    direction={orderBy === 'provider' ? order : 'asc'}
+                    active={sort.sort === 'provider'}
+                    direction={sort.sort === 'provider' ? sort.direction : 'asc'}
                     onClick={() => handleSort('provider')}
                   >
                     Proveedor / Marca
@@ -840,8 +570,8 @@ export function InventoryTable({
 
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
-                    active={orderBy === 'genre'}
-                    direction={orderBy === 'genre' ? order : 'asc'}
+                    active={sort.sort === 'genre'}
+                    direction={sort.sort === 'genre' ? sort.direction : 'asc'}
                     onClick={() => handleSort('genre')}
                   >
                     Género
@@ -850,8 +580,8 @@ export function InventoryTable({
 
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
-                    active={orderBy === 'model'}
-                    direction={orderBy === 'model' ? order : 'asc'}
+                    active={sort.sort === 'model'}
+                    direction={sort.sort === 'model' ? sort.direction : 'asc'}
                     onClick={() => handleSort('model')}
                   >
                     Modelo
@@ -860,8 +590,8 @@ export function InventoryTable({
 
                 <TableCell style={{ width: '9%' }}>
                   <TableSortLabel
-                    active={orderBy === 'size'}
-                    direction={orderBy === 'size' ? order : 'asc'}
+                    active={sort.sort === 'size'}
+                    direction={sort.sort === 'size' ? sort.direction : 'asc'}
                     onClick={() => handleSort('size')}
                   >
                     Talla
@@ -870,8 +600,8 @@ export function InventoryTable({
 
                 <TableCell style={{ width: '11%' }}>
                   <TableSortLabel
-                    active={orderBy === 'color'}
-                    direction={orderBy === 'color' ? order : 'asc'}
+                    active={sort.sort === 'color'}
+                    direction={sort.sort === 'color' ? sort.direction : 'asc'}
                     onClick={() => handleSort('color')}
                   >
                     Color
@@ -880,8 +610,8 @@ export function InventoryTable({
 
                 <TableCell align="right" style={{ width: '10%' }}>
                   <TableSortLabel
-                    active={orderBy === 'price'}
-                    direction={orderBy === 'price' ? order : 'asc'}
+                    active={sort.sort === 'price'}
+                    direction={sort.sort === 'price' ? sort.direction : 'asc'}
                     onClick={() => handleSort('price')}
                   >
                     Precio
@@ -890,8 +620,8 @@ export function InventoryTable({
 
                 <TableCell align="center" style={{ width: '11%' }}>
                   <TableSortLabel
-                    active={orderBy === 'stockQuantity'}
-                    direction={orderBy === 'stockQuantity' ? order : 'asc'}
+                    active={sort.sort === 'stockQuantity'}
+                    direction={sort.sort === 'stockQuantity' ? sort.direction : 'asc'}
                     onClick={() => handleSort('stockQuantity')}
                   >
                     Existencias
@@ -911,7 +641,7 @@ export function InventoryTable({
             </TableHead>
 
             <TableBody>
-              {loading ? (
+              {loading && items.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={11} align="center" sx={{ py: 8 }}>
                     <Stack spacing={2} alignItems="center">
@@ -922,7 +652,7 @@ export function InventoryTable({
                     </Stack>
                   </TableCell>
                 </TableRow>
-              ) : paginatedItems.length === 0 ? (
+              ) : items.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={11} align="center" sx={{ py: 8 }}>
                     <Stack spacing={1.5} alignItems="center">
@@ -933,7 +663,7 @@ export function InventoryTable({
                       <Typography variant="body2" color="text.disabled">
                         Prueba con otra búsqueda o quita los filtros.
                       </Typography>
-                      {activeFiltersCount > 0 && (
+                      {hasFilters && (
                         <Button variant="outlined" size="small" onClick={handleClearFilters} sx={{ mt: 1 }}>
                           Quitar filtros
                         </Button>
@@ -942,7 +672,7 @@ export function InventoryTable({
                   </TableCell>
                 </TableRow>
               ) : (
-                paginatedItems.map((item) => {
+                items.map((item) => {
                   const isOut = item.stockQuantity <= 0;
                   const isLow = item.stockQuantity > 0 && item.stockQuantity <= 5;
 
@@ -1100,16 +830,13 @@ export function InventoryTable({
         </TableContainer>
 
         <TablePagination
-          rowsPerPageOptions={[10, 25, 50, 100, 250]}
+          rowsPerPageOptions={[10, 25, 50, 100]}
           component="div"
-          count={sortedItems.length}
-          rowsPerPage={rowsPerPage}
-          page={page}
-          onPageChange={(_, newPage) => setPage(newPage)}
-          onRowsPerPageChange={(event) => {
-            setRowsPerPage(parseInt(event.target.value, 10));
-            setPage(0);
-          }}
+          count={totalCount}
+          rowsPerPage={query.pageSize}
+          page={totalCount === 0 ? 0 : query.page}
+          onPageChange={(_, page) => onQueryChange({ ...query, page })}
+          onRowsPerPageChange={(event) => setFilter({ pageSize: parseInt(event.target.value, 10) })}
           labelRowsPerPage="Artículos por página:"
           labelDisplayedRows={({ from, to, count }) => `${from}-${to} de ${count !== -1 ? count : `más de ${to}`}`}
         />
@@ -1378,7 +1105,8 @@ export function InventoryTable({
       <StoreMapDialog
         open={mapDialogOpen}
         onClose={() => setMapDialogOpen(false)}
-        items={items}
+        items={mapItems}
+        loading={mapLoading}
         stores={stores}
         selectedStoreId={selectedStoreId}
         hoveredItem={hoveredItem}
