@@ -23,7 +23,8 @@ import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
 
 import apiClient from '@/lib/api-client';
-import { ClosingReportView, dateTime, money, printStyles, type ClosingReport } from '@/components/dashboard/sales/closing-report-view';
+import { formatDate, formatDateTime, formatMoney as money } from '@/lib/format';
+import { ClosingReportView, printStyles, type ClosingReport } from '@/components/dashboard/sales/closing-report-view';
 
 interface SessionRow {
   id: number;
@@ -53,11 +54,6 @@ const isoDay = (d: Date): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
 
-const longDay = (businessDate: string): string => {
-  const [y, m, d] = businessDate.split('-').map(Number);
-  return y && m && d ? new Date(y, m - 1, d).toLocaleDateString('es-MX', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : businessDate;
-};
-
 // A drawer difference means very different things: short = money missing, over = unexplained surplus.
 function DifferenceCell({ value }: { value: number | null }): React.JSX.Element {
   if (value == null) return <>—</>;
@@ -66,6 +62,21 @@ function DifferenceCell({ value }: { value: number | null }): React.JSX.Element 
     <Chip size="small" color="error" label={`Faltante ${money(Math.abs(value))}`} />
   ) : (
     <Chip size="small" color="warning" label={`Sobrante ${money(value)}`} />
+  );
+}
+
+// Who opened or closed a drawer and when, in two lines.
+function Shift({ by, at }: { by: string | null; at: string | null }): React.JSX.Element {
+  if (!at) return <>—</>;
+  return (
+    <>
+      <Typography variant="body2" noWrap>
+        {by ?? '—'}
+      </Typography>
+      <Typography variant="caption" color="text.secondary" noWrap component="p">
+        {formatDateTime(at)}
+      </Typography>
+    </>
   );
 }
 
@@ -128,6 +139,20 @@ export function CashSessionsTable(): React.JSX.Element {
     }
   };
 
+  const emptyText = loading
+    ? 'Cargando cortes…'
+    : rows.length > 0
+      ? null
+      : from || to || storeId !== ''
+        ? 'No hay cortes con estos filtros. Prueba con otro rango de fechas.'
+        : 'Aún no hay cortes de caja.';
+
+  const viewButton = (r: SessionRow): React.JSX.Element => (
+    <Button size="small" onClick={() => openReport(r.id)} disabled={reportLoading} aria-label={`Ver corte del ${formatDate(r.businessDate)}, ${r.cashRegisterName}`}>
+      Ver corte
+    </Button>
+  );
+
   return (
     <Stack spacing={2}>
       <style>{printStyles}</style>
@@ -176,8 +201,8 @@ export function CashSessionsTable(): React.JSX.Element {
       ) : null}
 
       <Card>
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table sx={{ minWidth: 900 }}>
+        <Box sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}>
+          <Table size="small" sx={{ '& th, & td': { px: 1, py: 1.25 } }}>
             <TableHead>
               <TableRow>
                 <TableCell>Día</TableCell>
@@ -192,46 +217,74 @@ export function CashSessionsTable(): React.JSX.Element {
               </TableRow>
             </TableHead>
             <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={9} align="center" sx={{ py: 3 }}>
-                    Cargando cortes…
-                  </TableCell>
-                </TableRow>
-              ) : rows.length === 0 ? (
+              {emptyText ? (
                 <TableRow>
                   <TableCell colSpan={9} align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                    {from || to || storeId !== '' ? 'No hay cortes con estos filtros. Prueba con otro rango de fechas.' : 'Aún no hay cortes de caja.'}
+                    {emptyText}
                   </TableCell>
                 </TableRow>
               ) : (
                 rows.map((r) => (
                   <TableRow key={r.id} hover>
-                    <TableCell>{longDay(r.businessDate)}</TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(r.businessDate)}</TableCell>
                     <TableCell>
-                      {r.cashRegisterName} · {r.storeName}
+                      <Typography variant="body2">{r.cashRegisterName}</Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {r.storeName}
+                      </Typography>
                       {r.status === 'Open' ? <Chip label="Abierta" size="small" color="warning" sx={{ ml: 1 }} /> : null}
                     </TableCell>
                     <TableCell>
-                      {r.openedBy ?? '—'} · {dateTime(r.openedAt)}
+                      <Shift by={r.openedBy} at={r.openedAt} />
                     </TableCell>
-                    <TableCell>{r.closedAt ? `${r.closedBy ?? '—'} · ${dateTime(r.closedAt)}` : '—'}</TableCell>
+                    <TableCell>
+                      <Shift by={r.closedBy} at={r.closedAt} />
+                    </TableCell>
                     <TableCell align="right">{r.totalSales != null ? `${money(r.totalSales)} (${r.salesCount})` : '—'}</TableCell>
                     <TableCell align="right">{r.expectedCashAmount != null ? money(r.expectedCashAmount) : '—'}</TableCell>
                     <TableCell align="right">{r.countedCashAmount != null ? money(r.countedCashAmount) : '—'}</TableCell>
                     <TableCell align="right">
                       <DifferenceCell value={r.cashDifference} />
                     </TableCell>
-                    <TableCell align="right">
-                      <Button size="small" onClick={() => openReport(r.id)} disabled={reportLoading} aria-label={`Ver corte del ${longDay(r.businessDate)}, ${r.cashRegisterName}`}>
-                        Ver corte
-                      </Button>
-                    </TableCell>
+                    <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>{viewButton(r)}</TableCell>
                   </TableRow>
                 ))
               )}
             </TableBody>
           </Table>
+        </Box>
+        <Box sx={{ display: { xs: 'block', md: 'none' } }}>
+          {emptyText ? (
+            <Typography color="text.secondary" variant="body2" sx={{ p: 2, textAlign: 'center' }}>
+              {emptyText}
+            </Typography>
+          ) : (
+            rows.map((r) => (
+              <Stack key={r.id} spacing={0.5} sx={{ p: 2, borderBottom: '1px solid var(--mui-palette-divider)' }}>
+                <Stack direction="row" spacing={2} sx={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Typography variant="subtitle2">{formatDate(r.businessDate)}</Typography>
+                  {r.status === 'Open' ? <Chip label="Abierta" size="small" color="warning" /> : <DifferenceCell value={r.cashDifference} />}
+                </Stack>
+                <Typography variant="body2">
+                  {r.cashRegisterName} · {r.storeName}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Abrió {r.openedBy ?? '—'}, {formatDateTime(r.openedAt)}
+                </Typography>
+                {r.closedAt ? (
+                  <Typography variant="caption" color="text.secondary">
+                    Cerró {r.closedBy ?? '—'}, {formatDateTime(r.closedAt)}
+                  </Typography>
+                ) : null}
+                <Typography variant="body2">
+                  Ventas {r.totalSales != null ? `${money(r.totalSales)} (${r.salesCount})` : '—'} · Esperado{' '}
+                  {r.expectedCashAmount != null ? money(r.expectedCashAmount) : '—'} · Contado{' '}
+                  {r.countedCashAmount != null ? money(r.countedCashAmount) : '—'}
+                </Typography>
+                <Box sx={{ textAlign: 'right' }}>{viewButton(r)}</Box>
+              </Stack>
+            ))
+          )}
         </Box>
         <TablePagination
           component="div"
@@ -244,7 +297,7 @@ export function CashSessionsTable(): React.JSX.Element {
             setPage(0);
           }}
           rowsPerPageOptions={[10, 25, 50, 100]}
-          labelRowsPerPage="Cortes por página"
+          labelRowsPerPage="Por página"
           labelDisplayedRows={({ from: f, to: t, count }) => `${f}–${t} de ${count}`}
         />
       </Card>

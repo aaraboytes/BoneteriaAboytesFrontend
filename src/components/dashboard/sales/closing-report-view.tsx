@@ -11,6 +11,7 @@ import TableRow from '@mui/material/TableRow';
 import Typography from '@mui/material/Typography';
 
 import type { CashMovement } from './cash-movement-dialog';
+import { formatMoney } from '@/lib/format';
 
 interface PaymentMethodTotal {
   paymentMethodId: number;
@@ -61,7 +62,7 @@ export interface ClosingReport {
   movements: CashMovement[];
 }
 
-export const money = (v: number): string => (v < 0 ? `-$${Math.abs(v).toFixed(2)}` : `$${v.toFixed(2)}`);
+export const money = formatMoney;
 export const dateTime = (iso: string | null): string =>
   iso ? new Date(iso).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' }) : '—';
 

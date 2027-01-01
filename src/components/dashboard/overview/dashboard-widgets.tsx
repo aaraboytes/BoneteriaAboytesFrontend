@@ -154,7 +154,7 @@ function useBaseOptions(): ApexOptions {
 
 function EmptyChart({ text }: { text: string }): React.JSX.Element {
   return (
-    <Stack alignItems="center" justifyContent="center" sx={{ color: 'text.secondary', minHeight: 240, textAlign: 'center' }}>
+    <Stack alignItems="center" justifyContent="center" sx={{ color: 'text.secondary', minHeight: 96, textAlign: 'center' }}>
       <Typography variant="body2">{text}</Typography>
     </Stack>
   );
@@ -426,7 +426,7 @@ export function LowStockCard({
       />
       <CardContent sx={{ flex: '1 1 auto', pt: 0 }}>
         {shown === 0 ? (
-          <Stack alignItems="center" justifyContent="center" sx={{ color: 'text.secondary', minHeight: 240, textAlign: 'center' }} spacing={0.5}>
+          <Stack alignItems="center" justifyContent="center" sx={{ color: 'text.secondary', minHeight: 96, textAlign: 'center' }} spacing={0.5}>
             <Typography variant="subtitle1" color="text.primary">
               Todo en orden
             </Typography>
