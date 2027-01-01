@@ -9,16 +9,12 @@
     "inventory": true,
     "cashClosing": true,
     "products": true,
-    "services": false,
     "customers": false,
     "staff": true,
     "settings": true,
     "account": true,
     "activity": true,
     "security": true,
-    "consultations": false,
-    "appointments": false,
-    "billing": false,
     "reports": true
   }
 }

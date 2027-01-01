@@ -16,7 +16,6 @@ export const navItems = [
   { key: 'products', title: 'Productos', href: paths.dashboard.products, icon: 'package', group: 'Inventario' },
   { key: 'suppliers', title: 'Proveedores', href: paths.dashboard.suppliers, icon: 'truck', group: 'Inventario' },
   { key: 'stores', title: 'Sucursales', href: paths.dashboard.stores, icon: 'buildings', group: 'Inventario' },
-  { key: 'services', title: 'Servicios', href: paths.dashboard.services, icon: 'headset', group: 'Administración' },
   { key: 'customers', title: 'Clientes', href: paths.dashboard.customers, icon: 'users', group: 'Administración' },
   { key: 'staff', title: 'Personal', href: paths.dashboard.staff, icon: 'user', group: 'Administración' },
   { key: 'roles', title: 'Roles y Permisos', href: paths.dashboard.roles, icon: 'shield-check', group: 'Administración' },
