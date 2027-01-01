@@ -67,7 +67,7 @@ export function AccountDetailsForm(): React.JSX.Element {
 
   const readOnly = [
     { label: 'Usuario', value: user.username ?? '' },
-    { label: 'Rol', value: user.role },
+    { label: 'Rol', value: user.role || 'Sin rol' },
     { label: 'Sucursal', value: storeName },
   ];
 

@@ -154,10 +154,17 @@ export function StaffDialog({ open, staff, stores, onClose, onSuccess }: StaffDi
                 value={form.username}
               />
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                <TextField fullWidth label="Rol" onChange={(e) => set({ role: e.target.value })} select value={form.role}>
+                <TextField
+                  fullWidth
+                  label="Rol"
+                  onChange={(e) => set({ role: e.target.value })}
+                  select
+                  slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
+                  value={form.role}
+                >
                   {roles.map((role) => (
                     <MenuItem key={role} value={role}>
-                      {role}
+                      {role || 'Sin rol'}
                     </MenuItem>
                   ))}
                 </TextField>

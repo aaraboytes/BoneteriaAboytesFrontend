@@ -21,9 +21,10 @@ export interface RoleItem {
   employeeIds: number[];
 }
 
-interface PermissionOption {
+export interface PermissionOption {
   id: number;
   code: string;
+  description?: string | null;
 }
 
 interface EmployeeOption {
@@ -100,17 +101,9 @@ export function RoleDialog({ open, initialData, onClose, onSaved }: RoleDialogPr
         roleId = res.data.id;
       }
 
-      // Resolve permission codes to ids, creating any new (freeSolo) codes first.
-      const permissionIds: number[] = [];
-      for (const code of selectedPermissions) {
-        const existing = permissionOptions.find((p) => p.code === code);
-        if (existing) {
-          permissionIds.push(existing.id);
-        } else {
-          const created = await apiClient.post('/Permissions', { code });
-          permissionIds.push(created.data.id);
-        }
-      }
+      const permissionIds = selectedPermissions
+        .map((code) => permissionOptions.find((p) => p.code === code)?.id)
+        .filter((id): id is number => id !== undefined);
 
       const previousPermissionIds = initialData
         ? initialData.permissions
@@ -147,13 +140,12 @@ export function RoleDialog({ open, initialData, onClose, onSaved }: RoleDialogPr
 
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
-      <DialogTitle>{initialData ? 'Editar Rol' : 'Nuevo Rol'}</DialogTitle>
+      <DialogTitle>{initialData ? 'Editar rol adicional' : 'Nuevo rol adicional'}</DialogTitle>
       <DialogContent>
         <Stack spacing={2} sx={{ mt: 1 }}>
           <Typography variant="caption" color="text.secondary">
-            Esto administra los datos de roles y permisos. El backend aún no aplica estos permisos automáticamente
-            en cada solicitud (requiere un sistema de autenticación real primero) - por ahora es una herramienta de
-            gestión de datos.
+            Estos permisos se suman a los del rol del empleado; no quitan ninguno. Se aplican la próxima vez que la
+            persona inicie sesión.
           </Typography>
 
           {error ? <Alert severity="error">{error}</Alert> : null}
@@ -170,13 +162,12 @@ export function RoleDialog({ open, initialData, onClose, onSaved }: RoleDialogPr
 
           <Autocomplete
             multiple
-            freeSolo
-            options={permissionOptions.map((p) => p.code)}
+            options={permissionOptions.filter((p) => p.description).map((p) => p.code)}
+            getOptionLabel={(code) => permissionOptions.find((p) => p.code === code)?.description || code}
             value={selectedPermissions}
             onChange={(_, value) => setSelectedPermissions(value)}
-            renderInput={(params) => (
-              <TextField {...params} label="Permisos" placeholder="Escriba para agregar un permiso nuevo" />
-            )}
+            noOptionsText="No hay más permisos"
+            renderInput={(params) => <TextField {...params} label="Permisos" />}
           />
 
           <Autocomplete
@@ -186,6 +177,7 @@ export function RoleDialog({ open, initialData, onClose, onSaved }: RoleDialogPr
             isOptionEqualToValue={(option, value) => option.id === value.id}
             value={selectedEmployees}
             onChange={(_, value) => setSelectedEmployees(value)}
+            noOptionsText="No hay más empleados"
             renderInput={(params) => <TextField {...params} label="Empleados asignados" />}
           />
         </Stack>
@@ -195,7 +187,7 @@ export function RoleDialog({ open, initialData, onClose, onSaved }: RoleDialogPr
           Cancelar
         </Button>
         <Button variant="contained" onClick={handleSubmit} disabled={submitting}>
-          {submitting ? 'Guardando...' : 'Guardar Rol'}
+          {submitting ? 'Guardando...' : 'Guardar rol'}
         </Button>
       </DialogActions>
     </Dialog>

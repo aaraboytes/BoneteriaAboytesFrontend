@@ -678,7 +678,7 @@ function ChatWindow({ thread, currentUser, lastMessage, onClose, onMessageRead, 
                                                         {u.fullName}
                                                     </Typography>
                                                     <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.65rem' }}>
-                                                        {u.role}
+                                                        {u.role || 'Sin rol'}
                                                     </Typography>
                                                 </Box>
                                             </Stack>
@@ -792,7 +792,7 @@ export function ChatWidget(): React.JSX.Element | null {
                 type: 'direct',
                 avatarUrl: u.avatarUrl,
                 unreadCount: u.unreadCount,
-                subtitle: u.role
+                subtitle: u.role || 'Sin rol'
             }));
 
             const groupThreads: ChatThread[] = userGroups.map(g => ({
@@ -1289,7 +1289,7 @@ export function ChatWidget(): React.JSX.Element | null {
                                                         {u.fullName}
                                                     </Typography>
                                                     <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.65rem' }}>
-                                                        {u.role}
+                                                        {u.role || 'Sin rol'}
                                                     </Typography>
                                                 </Box>
                                             </Stack>
