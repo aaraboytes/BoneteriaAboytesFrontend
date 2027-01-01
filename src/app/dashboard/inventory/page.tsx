@@ -1,7 +1,9 @@
 'use client';
 
 import * as React from 'react';
-import { Stack, Typography, Alert, Button, Snackbar } from '@mui/material';
+import { Stack, Alert, Button } from '@mui/material';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
+import { PageHeader } from '@/components/core/page-header';
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
 import { emptyCatalogQuery, useFilterOptions, usePagedList } from '@/components/dashboard/products/catalog-filters';
@@ -49,11 +51,7 @@ export default function InventoryPage(): React.JSX.Element {
   const [withdrawalDialogOpen, setWithdrawalDialogOpen] = React.useState(false);
   const [missingDialogOpen, setMissingDialogOpen] = React.useState(false);
 
-  // Toast Notification State
-  const [toast, setToast] = React.useState<{ open: boolean; message: string }>({
-    open: false,
-    message: '',
-  });
+  const [notice, setNotice] = React.useState<string | null>(null);
 
   const fetchStores = async () => {
     try {
@@ -133,20 +131,16 @@ export default function InventoryPage(): React.JSX.Element {
   };
 
   const handleSuccessAction = (message: string) => {
-    setToast({ open: true, message });
+    setNotice(message);
     refresh();
   };
 
   return (
     <Stack spacing={3}>
-      <Stack spacing={0.5}>
-        <Typography variant="h4" component="h2" fontWeight={800} sx={{ fontSize: { xs: '1.5rem', sm: '2.125rem' } }}>
-          Inventario y Stock
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Existencias por sucursal. Ingresa mercancía, transfiérela entre tiendas o revisa qué falta.
-        </Typography>
-      </Stack>
+      <PageHeader
+        description="Existencias por sucursal. Ingresa mercancía, transfiérela entre tiendas o revisa qué falta."
+        title="Inventario y Stock"
+      />
 
           {(error || failed) && (
             <Alert
@@ -227,22 +221,7 @@ export default function InventoryPage(): React.JSX.Element {
         onSuccess={handleSuccessAction}
       />
 
-      {/* Toast Notification */}
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={6000}
-        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert
-          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-          severity="success"
-          variant="filled"
-          sx={{ width: '100%', fontWeight: 700, borderRadius: 2 }}
-        >
-          {toast.message}
-        </Alert>
-      </Snackbar>
+      <NoticeSnackbar message={notice} onClose={() => setNotice(null)} />
     </Stack>
   );
 }

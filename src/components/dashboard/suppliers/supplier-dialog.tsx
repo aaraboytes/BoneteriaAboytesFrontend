@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
@@ -79,6 +80,7 @@ export function SupplierDialog({ open, onClose, onSave, initialData }: SupplierD
       <form onSubmit={handleSubmit}>
         <DialogTitle>{initialData ? 'Editar Proveedor' : 'Nuevo Proveedor'}</DialogTitle>
         <DialogContent>
+          {error && formData.name.trim() ? <Alert severity="error">{error}</Alert> : null}
           <Grid container spacing={2} sx={{ mt: 1 }}>
             <Grid size={{ xs: 12 }}>
               <TextField

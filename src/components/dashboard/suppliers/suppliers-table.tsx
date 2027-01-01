@@ -1,12 +1,14 @@
 'use client';
 
 import * as React from 'react';
+import RouterLink from 'next/link';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import Card from '@mui/material/Card';
-import Chip from '@mui/material/Chip';
 import IconButton from '@mui/material/IconButton';
 import InputAdornment from '@mui/material/InputAdornment';
+import Link from '@mui/material/Link';
 import OutlinedInput from '@mui/material/OutlinedInput';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -20,12 +22,11 @@ import Tooltip from '@mui/material/Tooltip';
 import { MagnifyingGlass as MagnifyingGlassIcon } from '@phosphor-icons/react/dist/ssr/MagnifyingGlass';
 import { PencilSimple as PencilIcon } from '@phosphor-icons/react/dist/ssr/PencilSimple';
 import { Trash as TrashIcon } from '@phosphor-icons/react/dist/ssr/Trash';
-import { Eye as EyeIcon } from '@phosphor-icons/react/dist/ssr/Eye';
-import { Package as PackageIcon } from '@phosphor-icons/react/dist/ssr/Package';
 
 import apiClient from '@/lib/api-client';
+import { ConfirmDialog } from '@/components/core/confirm-dialog';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
 import { SupplierDialog, SupplierFormData } from './supplier-dialog';
-import { SupplierProductsDialog } from './supplier-products-dialog';
 
 export interface SupplierItem {
   id: number;
@@ -48,19 +49,21 @@ export function SuppliersTable(): React.JSX.Element {
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [selectedSupplier, setSelectedSupplier] = React.useState<SupplierItem | null>(null);
 
-  // Products preview dialog state
-  const [productsDialogOpen, setProductsDialogOpen] = React.useState(false);
-  const [viewProductsSupplier, setViewProductsSupplier] = React.useState<SupplierItem | null>(null);
+  const [loadFailed, setLoadFailed] = React.useState(false);
+  const [toDelete, setToDelete] = React.useState<SupplierItem | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
 
   const fetchSuppliers = React.useCallback(async () => {
     try {
       setLoading(true);
       const res = await apiClient.get('/Suppliers');
-      if (Array.isArray(res.data)) {
-        setSuppliers(res.data);
-      }
+      setSuppliers(Array.isArray(res.data) ? res.data : []);
+      setLoadFailed(false);
     } catch (err) {
       console.error('Failed to fetch suppliers:', err);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -78,8 +81,7 @@ export function SuppliersTable(): React.JSX.Element {
         s.name.toLowerCase().includes(q) ||
         s.email.toLowerCase().includes(q) ||
         s.telephone.toLowerCase().includes(q) ||
-        s.address.toLowerCase().includes(q) ||
-        s.products.some((pId) => String(pId).includes(q))
+        s.address.toLowerCase().includes(q)
     );
   }, [suppliers, search]);
 
@@ -93,17 +95,31 @@ export function SuppliersTable(): React.JSX.Element {
     } else {
       await apiClient.post('/Suppliers', data);
     }
+    setNotice(data.id ? 'Proveedor actualizado.' : 'Proveedor creado.');
     await fetchSuppliers();
   };
 
-  const handleDeleteSupplier = async (id: number, name: string) => {
-    if (window.confirm(`¿Estás seguro de que deseas eliminar al proveedor "${name}"?`)) {
-      try {
-        await apiClient.delete(`/Suppliers/${id}`);
-        await fetchSuppliers();
-      } catch (err) {
-        console.error('Failed to delete supplier:', err);
-      }
+  const askDelete = (supplier: SupplierItem) => {
+    setDeleteError(null);
+    setToDelete(supplier);
+  };
+
+  const handleDelete = async () => {
+    if (!toDelete) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await apiClient.delete(`/Suppliers/${toDelete.id}`);
+      setToDelete(null);
+      setNotice('Proveedor eliminado.');
+      // Deleting the only row of the last page leaves it empty: go back one.
+      if (paginatedSuppliers.length === 1 && page > 0) setPage(page - 1);
+      await fetchSuppliers();
+    } catch (err: any) {
+      console.error('Failed to delete supplier:', err);
+      setDeleteError(err?.response?.data?.message || 'No se pudo eliminar el proveedor.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -117,122 +133,141 @@ export function SuppliersTable(): React.JSX.Element {
     setDialogOpen(true);
   };
 
-  const handleOpenProductsDialog = (supplier: SupplierItem) => {
-    setViewProductsSupplier(supplier);
-    setProductsDialogOpen(true);
+  // Contact columns nobody has filled in only take up room.
+  const hasEmail = suppliers.some((s) => s.email);
+  const hasPhone = suppliers.some((s) => s.telephone);
+  const hasAddress = suppliers.some((s) => s.address);
+  const columns = 3 + Number(hasEmail) + Number(hasPhone) + Number(hasAddress);
+
+  const productsLink = (supplier: SupplierItem) => {
+    const count = supplier.productsCount;
+    return count > 0 ? (
+      <Link component={RouterLink} href={`/dashboard/products?supplierId=${supplier.id}`} sx={{ whiteSpace: 'nowrap' }} variant="body2">
+        {count === 1 ? '1 producto' : `${count.toLocaleString('es-MX')} productos`}
+      </Link>
+    ) : (
+      <Typography color="text.secondary" variant="body2">
+        Sin productos
+      </Typography>
+    );
   };
+
+  const actions = (supplier: SupplierItem) => (
+    <Stack direction="row" spacing={1} sx={{ justifyContent: 'flex-end' }}>
+      <Tooltip title="Editar proveedor">
+        <IconButton aria-label={`Editar ${supplier.name}`} onClick={() => handleOpenEditDialog(supplier)} size="small">
+          <PencilIcon size={18} />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title="Eliminar proveedor">
+        <IconButton aria-label={`Eliminar ${supplier.name}`} color="error" onClick={() => askDelete(supplier)} size="small">
+          <TrashIcon size={18} />
+        </IconButton>
+      </Tooltip>
+    </Stack>
+  );
+
+  const emptyText = loading
+    ? 'Cargando proveedores…'
+    : loadFailed && suppliers.length === 0
+      ? 'No hay datos que mostrar.'
+      : paginatedSuppliers.length === 0
+        ? 'No se encontraron proveedores.'
+        : null;
 
   return (
     <Stack spacing={3}>
+      {loadFailed ? (
+        <Alert
+          action={
+            <Button color="inherit" disabled={loading} onClick={fetchSuppliers} size="small">
+              Reintentar
+            </Button>
+          }
+          severity="error"
+        >
+          No se pudieron cargar los proveedores.
+        </Alert>
+      ) : null}
       <Card sx={{ p: 2 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} justifyContent="space-between" alignItems="center">
+        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ justifyContent: 'space-between' }}>
           <OutlinedInput
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
             fullWidth
-            placeholder="Buscar proveedores por nombre, correo, teléfono, dirección o ID producto..."
+            inputProps={{ 'aria-label': 'Buscar proveedores' }}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(0);
+            }}
+            placeholder="Buscar por nombre, correo, teléfono o dirección"
             startAdornment={
               <InputAdornment position="start">
                 <MagnifyingGlassIcon fontSize="var(--icon-fontSize-md)" />
               </InputAdornment>
             }
-            sx={{ maxWidth: '600px' }}
+            sx={{ maxWidth: { sm: '600px' } }}
+            value={search}
           />
-          <Button variant="contained" onClick={handleOpenAddDialog}>
-            + Nuevo Proveedor
+          <Button onClick={handleOpenAddDialog} sx={{ flexShrink: 0 }} variant="contained">
+            + Nuevo proveedor
           </Button>
         </Stack>
       </Card>
 
       <Card>
-        <Box sx={{ overflowX: 'auto' }}>
-          <Table sx={{ minWidth: '800px' }}>
+        {/* Phones: one card per supplier */}
+        <Stack divider={<Box sx={{ borderTop: 1, borderColor: 'divider' }} />} sx={{ display: { xs: 'flex', md: 'none' } }}>
+          {emptyText ? (
+            <Typography color="text.secondary" sx={{ p: 3, textAlign: 'center' }}>
+              {emptyText}
+            </Typography>
+          ) : (
+            paginatedSuppliers.map((s) => (
+              <Stack key={s.id} spacing={0.5} sx={{ p: 2 }}>
+                <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                  <Typography sx={{ overflowWrap: 'anywhere' }} variant="subtitle1">
+                    {s.name}
+                  </Typography>
+                  {actions(s)}
+                </Stack>
+                {[s.email, s.telephone, s.address].filter(Boolean).map((value) => (
+                  <Typography color="text.secondary" key={value} sx={{ overflowWrap: 'anywhere' }} variant="body2">
+                    {value}
+                  </Typography>
+                ))}
+                <Box>{productsLink(s)}</Box>
+              </Stack>
+            ))
+          )}
+        </Stack>
+
+        <Box sx={{ display: { xs: 'none', md: 'block' }, overflowX: 'auto' }}>
+          <Table>
             <TableHead>
               <TableRow>
-                <TableCell>ID</TableCell>
                 <TableCell>Nombre / Empresa</TableCell>
-                <TableCell>Correo Electrónico</TableCell>
-                <TableCell>Teléfono</TableCell>
-                <TableCell>Dirección</TableCell>
-                <TableCell>Productos Suministrados (IDs)</TableCell>
+                {hasEmail ? <TableCell>Correo</TableCell> : null}
+                {hasPhone ? <TableCell>Teléfono</TableCell> : null}
+                {hasAddress ? <TableCell>Dirección</TableCell> : null}
+                <TableCell>Productos</TableCell>
                 <TableCell align="right">Acciones</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
-              {loading ? (
+              {emptyText ? (
                 <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
-                    Cargando catálogo de proveedores...
-                  </TableCell>
-                </TableRow>
-              ) : paginatedSuppliers.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} align="center" sx={{ py: 3, color: 'text.secondary' }}>
-                    No se encontraron proveedores registrados.
+                  <TableCell align="center" colSpan={columns} sx={{ py: 3, color: 'text.secondary' }}>
+                    {emptyText}
                   </TableCell>
                 </TableRow>
               ) : (
                 paginatedSuppliers.map((s) => (
-                  <TableRow key={String(s.id)} hover>
-                    <TableCell>
-                      <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>
-                        #{s.id}
-                      </Typography>
-                    </TableCell>
+                  <TableRow hover key={s.id}>
                     <TableCell sx={{ fontWeight: 600 }}>{s.name}</TableCell>
-                    <TableCell>{s.email || '-'}</TableCell>
-                    <TableCell>{s.telephone || '-'}</TableCell>
-                    <TableCell sx={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {s.address || '-'}
-                    </TableCell>
-                    <TableCell>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                        {s.products && s.products.length > 0 ? (
-                          <>
-                            {s.products.slice(0, 3).map((pId) => (
-                              <Chip key={String(pId)} label={`#${pId}`} size="small" variant="outlined" />
-                            ))}
-                            {s.products.length > 3 && (
-                              <Chip
-                                label={`+${s.products.length - 3} más`}
-                                size="small"
-                                color="primary"
-                                onClick={() => handleOpenProductsDialog(s)}
-                                sx={{ cursor: 'pointer' }}
-                              />
-                            )}
-                            <Tooltip title="Ver lista completa de productos">
-                              <IconButton size="small" color="info" onClick={() => handleOpenProductsDialog(s)}>
-                                <EyeIcon size={18} />
-                              </IconButton>
-                            </Tooltip>
-                          </>
-                        ) : (
-                          <Typography variant="caption" color="text.secondary">
-                            Sin productos asociados
-                          </Typography>
-                        )}
-                      </Box>
-                    </TableCell>
-                    <TableCell align="right">
-                      <Stack direction="row" spacing={1} justifyContent="flex-end">
-                        <Tooltip title="Ver productos">
-                          <IconButton color="primary" size="small" onClick={() => handleOpenProductsDialog(s)}>
-                            <PackageIcon size={18} />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Editar proveedor">
-                          <IconButton color="info" size="small" onClick={() => handleOpenEditDialog(s)}>
-                            <PencilIcon size={18} />
-                          </IconButton>
-                        </Tooltip>
-                        <Tooltip title="Eliminar proveedor">
-                          <IconButton color="error" size="small" onClick={() => handleDeleteSupplier(s.id, s.name)}>
-                            <TrashIcon size={18} />
-                          </IconButton>
-                        </Tooltip>
-                      </Stack>
-                    </TableCell>
+                    {hasEmail ? <TableCell>{s.email || '-'}</TableCell> : null}
+                    {hasPhone ? <TableCell>{s.telephone || '-'}</TableCell> : null}
+                    {hasAddress ? <TableCell sx={{ maxWidth: 240 }}>{s.address || '-'}</TableCell> : null}
+                    <TableCell>{productsLink(s)}</TableCell>
+                    <TableCell align="right">{actions(s)}</TableCell>
                   </TableRow>
                 ))
               )}
@@ -242,6 +277,8 @@ export function SuppliersTable(): React.JSX.Element {
         <TablePagination
           component="div"
           count={filteredSuppliers.length}
+          labelDisplayedRows={({ from, to, count }) => `${from}-${to} de ${count}`}
+          labelRowsPerPage="Por página:"
           onPageChange={(_, newPage) => setPage(newPage)}
           onRowsPerPageChange={(e) => {
             setRowsPerPage(parseInt(e.target.value, 10));
@@ -254,19 +291,26 @@ export function SuppliersTable(): React.JSX.Element {
       </Card>
 
       <SupplierDialog
-        open={dialogOpen}
+        initialData={selectedSupplier}
         onClose={() => setDialogOpen(false)}
         onSave={handleSaveSupplier}
-        initialData={selectedSupplier}
+        open={dialogOpen}
       />
 
-      <SupplierProductsDialog
-        open={productsDialogOpen}
-        onClose={() => setProductsDialogOpen(false)}
-        supplierId={viewProductsSupplier?.id ?? null}
-        supplierName={viewProductsSupplier?.name ?? ''}
-        productIds={viewProductsSupplier?.products ?? []}
-      />
+      <ConfirmDialog
+        busy={deleting}
+        confirmLabel="Eliminar"
+        destructive
+        error={deleteError}
+        onClose={() => setToDelete(null)}
+        onConfirm={handleDelete}
+        open={Boolean(toDelete)}
+        title="Eliminar proveedor"
+      >
+        Se eliminará el proveedor &quot;{toDelete?.name}&quot;. Sus productos se conservan, sin proveedor asignado.
+      </ConfirmDialog>
+
+      <NoticeSnackbar message={notice} onClose={() => setNotice(null)} />
     </Stack>
   );
 }
