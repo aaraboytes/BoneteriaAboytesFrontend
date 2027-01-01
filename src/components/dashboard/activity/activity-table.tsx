@@ -40,6 +40,9 @@ import {
   Storefront as StoreIcon,
   Door as DoorClosedIcon,
   DoorOpen as DoorOpenIcon,
+  Vault as SafeIcon,
+  LockOpen as SafeOpenIcon,
+  Key as SafePasswordIcon,
 } from '@phosphor-icons/react';
 
 import apiClient from '@/lib/api-client';
@@ -47,6 +50,7 @@ import { StockIntakeReportDialog } from '@/components/dashboard/inventory/stock-
 import { StockWithdrawalReportDialog } from '@/components/dashboard/inventory/stock-withdrawal-report-dialog';
 import { StockTransferReportDialog } from '@/components/dashboard/inventory/stock-transfer-report-dialog';
 import { DoorEventDialog } from './door-event-dialog';
+import { SafeEventDialog } from './safe-event-dialog';
 import {
   CashOpeningDetailsDialog,
   CashClosingDetailsDialog,
@@ -55,7 +59,7 @@ import {
 
 export interface ActivityItem {
   id: string;
-  type: 'STOCK_INTAKE' | 'STOCK_WITHDRAWAL' | 'STOCK_TRANSFER' | 'CASH_OPEN' | 'CASH_CLOSE' | 'USER_LOGIN' | 'USER_LOGOUT' | 'DOOR_OPENED' | 'DOOR_CLOSED';
+  type: 'STOCK_INTAKE' | 'STOCK_WITHDRAWAL' | 'STOCK_TRANSFER' | 'CASH_OPEN' | 'CASH_CLOSE' | 'USER_LOGIN' | 'USER_LOGOUT' | 'DOOR_OPENED' | 'DOOR_CLOSED' | 'SAFE_DEPOSIT' | 'SAFE_WITHDRAWAL' | 'SAFE_OPENED' | 'SAFE_PASSWORD';
   timestamp: string;
   user: string;
   location: string;
@@ -73,6 +77,10 @@ const EVENT_TYPE_CONFIG: Record<string, { label: string; color: 'success' | 'err
   USER_LOGOUT: { label: 'Cierre Sesión', color: 'secondary', icon: <LogoutIcon size={18} weight="bold" /> },
   DOOR_OPENED: { label: 'Puerta abierta', color: 'warning', icon: <DoorOpenIcon size={18} weight="bold" /> },
   DOOR_CLOSED: { label: 'Puerta cerrada', color: 'success', icon: <DoorClosedIcon size={18} weight="bold" /> },
+  SAFE_DEPOSIT: { label: 'Ingreso a caja fuerte', color: 'success', icon: <SafeIcon size={18} weight="bold" /> },
+  SAFE_WITHDRAWAL: { label: 'Retiro de caja fuerte', color: 'warning', icon: <SafeIcon size={18} weight="bold" /> },
+  SAFE_OPENED: { label: 'Apertura de caja fuerte', color: 'info', icon: <SafeOpenIcon size={18} weight="bold" /> },
+  SAFE_PASSWORD: { label: 'Contraseña de caja fuerte', color: 'secondary', icon: <SafePasswordIcon size={18} weight="bold" /> },
 };
 
 function formatEventTime(dateStr: string): { timeStr: string; dateStr: string } {
@@ -283,6 +291,10 @@ export function ActivityTable(): React.JSX.Element {
                 <MenuItem value="CASH_CLOSE">Cortes de Caja</MenuItem>
                 <MenuItem value="USER_LOGIN">Inicios de Sesión</MenuItem>
                 <MenuItem value="USER_LOGOUT">Cierres de Sesión</MenuItem>
+                <MenuItem value="SAFE_DEPOSIT">Ingresos a caja fuerte</MenuItem>
+                <MenuItem value="SAFE_WITHDRAWAL">Retiros de caja fuerte</MenuItem>
+                <MenuItem value="SAFE_OPENED">Aperturas de caja fuerte</MenuItem>
+                <MenuItem value="SAFE_PASSWORD">Contraseñas de caja fuerte</MenuItem>
                 <MenuItem value="DOOR_OPENED">Puertas abiertas</MenuItem>
                 <MenuItem value="DOOR_CLOSED">Puertas cerradas</MenuItem>
               </Select>
@@ -484,6 +496,8 @@ export function ActivityTable(): React.JSX.Element {
           onClose={handleCloseDialog}
         />
       )}
+
+      {selectedItem?.type.startsWith('SAFE_') && <SafeEventDialog data={selectedItem.details} onClose={handleCloseDialog} />}
 
       {(selectedItem?.type === 'DOOR_OPENED' || selectedItem?.type === 'DOOR_CLOSED') && (
         <DoorEventDialog
