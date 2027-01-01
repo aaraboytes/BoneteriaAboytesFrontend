@@ -29,9 +29,24 @@ export interface RestoredCart {
   charges: PaymentLine[];
 }
 
+// The sale the server recorded for a charge that got no answer.
+export interface RecordedSale<T> {
+  sale: T;
+  cashierName: string | null;
+}
+
+type SaleRecord = { status: string; payments: { externalId?: string | null }[] };
+
+// checking: asking the server. offline: it can't be asked right now (retried). manual: it can't
+// tell (cart from an earlier version, or a server without the check): the cashier decides.
+export type PendingState = 'checking' | 'offline' | 'manual';
+
 export interface SaleAttempt {
+  // Sent as Idempotency-Key: the server records at most one sale for it.
+  key: string;
   succeeded: () => boolean;
-  rejected: () => void;
+  // `cancelled`: the server refused the key itself, so the cart needs a new one.
+  rejected: (cancelled?: boolean) => void;
   unknown: () => void;
 }
 
@@ -48,7 +63,11 @@ export interface UseSavedCartOptions {
   onRestore: (cart: RestoredCart) => void;
   onReset: () => void;
   onNotice: (message: string) => void;
+  onRecorded: (recorded: RecordedSale<any>) => void;
 }
+
+const RESOLVE_TIMEOUT_MS = 15_000;
+const RESOLVE_RETRY_MS = 5000;
 
 // Carts whose POST /Sales has not answered yet. Module level: survives leaving the screen.
 const inFlight = new Set<string>();
@@ -124,6 +143,8 @@ export function useSavedCart(options: UseSavedCartOptions) {
   // A cart whose charge got no answer: the cashier decides what happens to it.
   const [pending, setPending] = React.useState<SavedCart | null>(null);
   const [unsold, setUnsold] = React.useState<UnsoldCharge[]>([]);
+  const [pendingState, setPendingState] = React.useState<PendingState>('checking');
+  const [check, setCheck] = React.useState(0);
   const cartIdRef = React.useRef(newCartId());
   const sendingRef = React.useRef(false);
   const mounted = React.useRef(true);
@@ -221,10 +242,107 @@ export function useSavedCart(options: UseSavedCartOptions) {
     writeCart(key, snapshot());
   }, [ready, key, snapshot]);
 
-  // The same cart open in another tab was charged there.
+  // A charge that got no answer: ask the server what happened to it. Until it answers, the cart
+  // can't be charged again.
+  React.useEffect(() => {
+    if (!pending || !key || !registerId) return;
+    const sentKey = pending.sending?.key;
+    if (!sentKey) {
+      setPendingState('manual');
+      return;
+    }
+    setPendingState('checking');
+    let cancelled = false;
+    let timer: number | undefined;
+
+    // Back to the saved cart, whatever it holds now.
+    const reload = (): void => {
+      setPending(null);
+      setAttempt((n) => n + 1);
+    };
+
+    const resolve = async (): Promise<void> => {
+      // Still on its way from this tab: wait for its own answer.
+      if (inFlight.has(pending.cartId)) {
+        timer = window.setTimeout(resolve, 1000);
+        return;
+      }
+      // Already settled here or in another tab.
+      const before = readCart(key);
+      if (before ? before.cartId !== pending.cartId || !before.sending : wasSold(pending.cartId)) {
+        if (wasSold(pending.cartId)) callbacks.current.onNotice('Esa venta sí se registró: búscala en el Historial.');
+        reload();
+        return;
+      }
+
+      let data: { registered?: unknown; sale?: SaleRecord; cashierName?: string | null };
+      try {
+        const res = await apiClient.post<typeof data>(`/Sales/attempts/${encodeURIComponent(sentKey)}/resolve`, null, {
+          params: { cashRegisterId: registerId },
+          timeout: RESOLVE_TIMEOUT_MS,
+        });
+        data = res.data;
+      } catch (err) {
+        if (cancelled) return;
+        // A server without this check (404) or a refusal: never assume it was not recorded.
+        if (isRefusal(err)) {
+          setPendingState('manual');
+        } else {
+          setPendingState('offline');
+          timer = window.setTimeout(resolve, RESOLVE_RETRY_MS);
+        }
+        return;
+      }
+      if (cancelled) return;
+
+      if (data?.registered === true && data.sale) {
+        const paid = new Set(data.sale.payments.map((p) => p.externalId));
+        addUnsold(
+          registerId,
+          pending.charges.filter((c) => !paid.has(c.orderId))
+        );
+        markSold(pending.cartId);
+        if (readCart(key)?.cartId === pending.cartId) removeCart(key);
+        cartIdRef.current = newCartId();
+        setPending(null);
+        setLoadedScope(scope);
+        refreshUnsold();
+        callbacks.current.onRecorded({ sale: data.sale, cashierName: data.cashierName ?? null });
+      } else if (data?.registered === false) {
+        // The server cancelled the key: the cart goes on with a new one.
+        const stored = readCart(key);
+        if (stored?.cartId === pending.cartId) {
+          writeCart(key, { ...stored, cartId: newCartId(), sessionId: sessionId ?? stored.sessionId, sending: undefined }, true);
+        }
+        callbacks.current.onNotice('La venta no se registró. Puedes cobrar de nuevo.');
+        reload();
+      } else {
+        setPendingState('manual');
+      }
+    };
+
+    void resolve();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [pending, check, key, scope, registerId, sessionId, refreshUnsold]);
+
+  // The same cart open in another tab was charged there, or got a new key there.
   React.useEffect(() => {
     const onStorage = (event: StorageEvent): void => {
-      if (event.key !== key || event.newValue !== null || !wasSold(cartIdRef.current)) return;
+      if (event.key !== key) return;
+      if (event.newValue !== null) {
+        try {
+          const before = JSON.parse(event.oldValue ?? 'null') as SavedCart | null;
+          const after = JSON.parse(event.newValue) as SavedCart;
+          if (before?.cartId === cartIdRef.current && after.cartId !== before.cartId) cartIdRef.current = after.cartId;
+        } catch {
+          // Damaged data: nothing to follow.
+        }
+        return;
+      }
+      if (!wasSold(cartIdRef.current)) return;
       cartIdRef.current = newCartId();
       setPending(null);
       setLoadedScope(scope);
@@ -248,7 +366,7 @@ export function useSavedCart(options: UseSavedCartOptions) {
     if (!key || !registerId) return null;
     const cartId = cartIdRef.current;
     if (wasSold(cartId) || readCart(key)?.sending) return null;
-    const sent: SavedCart = { ...snapshot(), sending: { at: new Date().toISOString(), total } };
+    const sent: SavedCart = { ...snapshot(), sending: { at: new Date().toISOString(), total, key: cartId } };
     writeCart(key, sent, true);
     sendingRef.current = true;
     inFlight.add(cartId);
@@ -259,6 +377,7 @@ export function useSavedCart(options: UseSavedCartOptions) {
       return mounted.current && cartIdRef.current === cartId;
     };
     return {
+      key: cartId,
       // Storage is cleared here, not by an effect: the screen may be gone by now.
       succeeded: () => {
         markSold(cartId);
@@ -267,10 +386,11 @@ export function useSavedCart(options: UseSavedCartOptions) {
         if (current) cartIdRef.current = newCartId();
         return current;
       },
-      rejected: () => {
+      rejected: (cancelled = false) => {
+        const nextId = cancelled ? newCartId() : cartId;
         const stored = readCart(key);
-        if (stored?.cartId === cartId) writeCart(key, { ...stored, sending: undefined }, true);
-        finish();
+        if (stored?.cartId === cartId) writeCart(key, { ...stored, cartId: nextId, sending: undefined }, true);
+        if (finish()) cartIdRef.current = nextId;
       },
       unknown: () => {
         if (finish()) {
@@ -342,6 +462,8 @@ export function useSavedCart(options: UseSavedCartOptions) {
     restoreError,
     retry: () => setAttempt((n) => n + 1),
     pending,
+    pendingState,
+    retryPending: () => setCheck((n) => n + 1),
     discardPending,
     recoverPending,
     discardSaved,

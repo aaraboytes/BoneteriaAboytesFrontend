@@ -4,6 +4,7 @@ import * as React from 'react';
 import NextLink from 'next/link';
 import Alert from '@mui/material/Alert';
 import Button from '@mui/material/Button';
+import CircularProgress from '@mui/material/CircularProgress';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -16,23 +17,53 @@ import { formatMoney } from '@/lib/format';
 import { paths } from '@/paths';
 
 import type { SavedCart, UnsoldCharge } from './cart-storage';
+import type { PendingState } from './use-saved-cart';
 
 const time = (iso: string): string => new Date(iso).toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 export interface PendingSaleDialogProps {
   pending: SavedCart | null;
+  state: PendingState;
+  onRetry: () => void;
   onDiscard: () => void;
   onRecover: () => void;
 }
 
 // Shown when a charge got no answer (reload, closed tab or lost connection): the sale may exist.
-export function PendingSaleDialog({ pending, onDiscard, onRecover }: PendingSaleDialogProps): React.JSX.Element {
+// The server is asked about it; the cashier only decides when it can't tell.
+export function PendingSaleDialog({ pending, state, onRetry, onDiscard, onRecover }: PendingSaleDialogProps): React.JSX.Element {
   const [confirming, setConfirming] = React.useState(false);
   const items = pending?.lines.reduce((sum, l) => sum + l.quantity, 0) ?? 0;
 
+  const manual = state === 'manual';
+
   return (
     <>
-      <Dialog open={pending !== null && !confirming} fullWidth maxWidth="sm">
+      <Dialog open={pending !== null && !manual} fullWidth maxWidth="sm">
+        <DialogTitle>Verificando si la venta se registró…</DialogTitle>
+        <DialogContent>
+          {state === 'offline' ? (
+            <Alert severity="warning">
+              Todavía no se sabe qué pasó: sin conexión o el cobro sigue en proceso. Se sigue consultando; este carrito no se puede cobrar hasta saberlo.
+            </Alert>
+          ) : (
+            <Stack alignItems="center" sx={{ py: 2 }}>
+              <CircularProgress aria-label="Verificando" />
+            </Stack>
+          )}
+        </DialogContent>
+        {state === 'offline' ? (
+          <DialogActions>
+            <Button component={NextLink} href={paths.dashboard.salesHistory} target="_blank" rel="noopener">
+              Abrir Historial
+            </Button>
+            <Button variant="contained" onClick={onRetry}>
+              Reintentar
+            </Button>
+          </DialogActions>
+        ) : null}
+      </Dialog>
+      <Dialog open={pending !== null && manual && !confirming} fullWidth maxWidth="sm">
         <DialogTitle>Revisa si la venta se registró</DialogTitle>
         <DialogContent>
           <DialogContentText>
@@ -59,7 +90,7 @@ export function PendingSaleDialog({ pending, onDiscard, onRecover }: PendingSale
         </DialogActions>
       </Dialog>
       <ConfirmDialog
-        open={pending !== null && confirming}
+        open={pending !== null && manual && confirming}
         title="¿Seguro que no se registró?"
         confirmLabel="Sí, recuperar el carrito"
         destructive

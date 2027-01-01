@@ -68,9 +68,13 @@ interface SalePreview {
   discounts: { amount: number; reason: string }[];
 }
 
+// A charge with no answer for this long counts as lost; the server is then asked what happened.
+const CHARGE_TIMEOUT_MS = 30_000;
+
 interface SaleResult {
   id: number;
   folio: string | null;
+  status: string;
   date: string;
   subtotal: number;
   taxTotal: number;
@@ -247,6 +251,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
     onRestore: handleRestore,
     onReset: () => resetForm(),
     onNotice: setWarning,
+    onRecorded: ({ sale, cashierName }) => showSale(sale as SaleResult, cashierName ?? ''),
   });
   unloadSavedRef.current = saved.unload;
   const mpCharges = payments.filter((p) => p.mercadoPagoOrderId);
@@ -458,6 +463,44 @@ export function PosSalesWorkspace(): React.JSX.Element {
     if (mode === 'charge') handleSubmit(next);
   };
 
+  // A sale the server recorded, just now or found after a charge without an answer.
+  const showSale = (sale: SaleResult, cashierName: string): void => {
+    resetForm();
+    fetchCashStatus();
+    const name = sale.folio ?? `#${sale.id}`;
+    if (sale.status === 'Voided') {
+      setWarning(`La venta ${name} sí se registró y después se canceló. No se creó otra.`);
+      return;
+    }
+    // The receipt shows what the server saved: its lines, totals and payments (with change).
+    setCompletedSale({
+      id: sale.id,
+      folio: sale.folio ?? undefined,
+      cashierName,
+      date: sale.date,
+      storeName: register?.storeName ?? '',
+      items: sale.saleItems.map((line) => ({
+        description: line.description ?? '',
+        sku: line.sku ?? '',
+        unitPrice: line.unitPrice,
+        quantity: line.quantity,
+      })),
+      subtotal: sale.subtotal,
+      taxTotal: sale.taxTotal,
+      discountTotal: sale.discountTotal,
+      total: sale.total,
+      payments: sale.payments.map((p) => ({
+        methodName: paymentMethods.find((m) => m.id === p.paymentMethodId)?.name ?? 'Pago',
+        amount: p.amount,
+        receivedAmount: p.receivedAmount ?? undefined,
+        changeGiven: p.changeGiven ?? undefined,
+      })),
+      totalReceived: sale.payments.reduce((sum, p) => sum + (p.receivedAmount ?? p.amount), 0),
+      totalChange: sale.payments.reduce((sum, p) => sum + (p.changeGiven ?? 0), 0),
+    });
+    setToast(`Venta ${name} registrada${cashierName ? ` por ${cashierName}` : ''}.`);
+  };
+
   const handleSubmit = async (cashier: CashierTicket): Promise<void> => {
     setError(null);
     // Marked as "being charged" before sending, so a reload can't offer it for charging again.
@@ -500,47 +543,24 @@ export function PosSalesWorkspace(): React.JSX.Element {
         payments: paymentsPayload,
       };
 
-      const res = await apiClient.post<SaleResult>('/Sales', payload, { headers: { 'X-Cashier-Ticket': cashier.ticket } });
+      const res = await apiClient.post<SaleResult>('/Sales', payload, {
+        headers: { 'X-Cashier-Ticket': cashier.ticket, 'Idempotency-Key': attempt.key },
+        timeout: CHARGE_TIMEOUT_MS,
+      });
       const sale = res.data;
       answered = true;
       attempt.succeeded();
 
-      // The receipt shows what the server saved: its lines, totals and payments (with change).
-      setCompletedSale({
-        id: sale.id,
-        folio: sale.folio ?? undefined,
-        cashierName: cashier.employeeName,
-        date: sale.date,
-        storeName: register?.storeName ?? '',
-        items: sale.saleItems.map((line) => ({
-          description: line.description ?? '',
-          sku: line.sku ?? '',
-          unitPrice: line.unitPrice,
-          quantity: line.quantity,
-        })),
-        subtotal: sale.subtotal,
-        taxTotal: sale.taxTotal,
-        discountTotal: sale.discountTotal,
-        total: sale.total,
-        payments: sale.payments.map((p) => ({
-          methodName: paymentMethods.find((m) => m.id === p.paymentMethodId)?.name ?? 'Pago',
-          amount: p.amount,
-          receivedAmount: p.receivedAmount ?? undefined,
-          changeGiven: p.changeGiven ?? undefined,
-        })),
-        totalReceived: sale.payments.reduce((sum, p) => sum + (p.receivedAmount ?? p.amount), 0),
-        totalChange: sale.payments.reduce((sum, p) => sum + (p.changeGiven ?? 0), 0),
-      });
-      resetForm();
-      setToast(`Venta ${sale.folio ?? `#${sale.id}`} registrada por ${cashier.employeeName}.`);
-      fetchCashStatus();
+      showSale(sale, cashier.employeeName);
     } catch (err: any) {
       console.error('Failed to create sale', err);
       if (!answered) {
         const httpStatus = err?.response?.status;
-        // Only a refusal (4xx) guarantees that nothing was saved.
-        if (httpStatus >= 400 && httpStatus < 500) {
-          attempt.rejected();
+        const refusal = err?.response?.data?.code;
+        // Only a refusal (4xx) guarantees that nothing was saved, except that this cart was
+        // already sold with other content: then show that sale.
+        if (httpStatus >= 400 && httpStatus < 500 && refusal !== 'ATTEMPT_MISMATCH') {
+          attempt.rejected(refusal === 'ATTEMPT_CANCELLED');
         } else {
           attempt.unknown();
           return;
@@ -905,7 +925,13 @@ export function PosSalesWorkspace(): React.JSX.Element {
         </Paper>
       ) : null}
 
-      <PendingSaleDialog pending={saved.pending} onDiscard={saved.discardPending} onRecover={saved.recoverPending} />
+      <PendingSaleDialog
+        pending={saved.pending}
+        state={saved.pendingState}
+        onRetry={saved.retryPending}
+        onDiscard={saved.discardPending}
+        onRecover={saved.recoverPending}
+      />
 
       <ConfirmDialog
         open={confirm !== null}

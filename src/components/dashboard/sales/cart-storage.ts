@@ -24,7 +24,8 @@ export interface SavedCart {
   customerId: number | null;
   charges: SavedCharge[];
   // Set just before POST /Sales: until the server answers, the sale may or may not exist.
-  sending?: { at: string; total: number };
+  // `key` is the Idempotency-Key it was sent with; carts saved by earlier versions have none.
+  sending?: { at: string; total: number; key?: string };
 }
 
 // A collected charge that no longer belongs to a cart; stays on screen until someone dismisses it.
@@ -80,7 +81,7 @@ export function readCart(key: string): SavedCart | null {
     ),
     sending:
       isObject(sending) && typeof sending.at === 'string' && typeof sending.total === 'number'
-        ? { at: sending.at, total: sending.total }
+        ? { at: sending.at, total: sending.total, key: typeof sending.key === 'string' ? sending.key : undefined }
         : undefined,
   };
 }
