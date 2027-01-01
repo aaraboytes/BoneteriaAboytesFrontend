@@ -41,6 +41,7 @@ interface CashStatus {
   requiresPriorClosing: boolean;
   session: { id: number; openedAt: string; openedBy: string | null; openingAmount: number } | null;
   cashInDrawer: number | null;
+  devAdjustEnabled?: boolean;
 }
 
 // Server-side pricing of the cart (POST /Sales/preview): the same numbers the sale will charge.
@@ -512,7 +513,9 @@ export function PosSalesWorkspace(): React.JSX.Element {
                 </Stack>
                 {cashStatus.cashInDrawer != null ? (
                   <Stack
-                    onDoubleClick={() => setDevAdjustOpen(true)}
+                    onDoubleClick={() => {
+                      if (cashStatus.devAdjustEnabled) setDevAdjustOpen(true);
+                    }}
                     sx={{ cursor: 'default', userSelect: 'none' }}
                   >
                     <Typography variant="caption" color="text.secondary">
@@ -698,7 +701,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
         />
       ) : null}
 
-      {cashStatus?.session && canTransact ? (
+      {cashStatus?.session && canTransact && cashStatus.devAdjustEnabled ? (
         <DevAdjustmentDialog
           open={devAdjustOpen}
           sessionId={cashStatus.session.id}
