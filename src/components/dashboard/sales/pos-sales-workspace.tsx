@@ -31,6 +31,7 @@ import { SaleReceiptDialog, type CompletedSale } from './sale-receipt-dialog';
 import { CashOpeningDialog } from './cash-opening-dialog';
 import { CashMovementDialog } from './cash-movement-dialog';
 import { CashClosingDialog } from './cash-closing-dialog';
+import { CashSafeDialog } from './cash-safe-dialog';
 import { DevAdjustmentDialog } from './dev-adjustment-dialog';
 import { CashierSwitchDialog, type CashierTicket } from './cashier-switch-dialog';
 import { CustomerPicker, type CustomerOption } from './customer-picker';
@@ -109,6 +110,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
   const [closingDialogOpen, setClosingDialogOpen] = React.useState(false);
   const [openingDialogOpen, setOpeningDialogOpen] = React.useState(false);
   const [devAdjustOpen, setDevAdjustOpen] = React.useState(false);
+  const [safeOpen, setSafeOpen] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
 
   const { user } = useUser();
@@ -293,7 +295,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
   };
   const scanHandlerRef = React.useRef(handleScan);
   scanHandlerRef.current = handleScan;
-  scanContext.current = { storeId, canTransact: canTransact && saved.ready };
+  scanContext.current = { storeId, canTransact: canTransact && saved.ready && !safeOpen };
 
   React.useEffect(() => {
     const MAX_GAP_MS = 100; // keys further apart than this are a person typing, not a scanner
@@ -633,17 +635,24 @@ export function PosSalesWorkspace(): React.JSX.Element {
                   </MenuItem>
                 ))}
               </TextField>
-              {/* Actions of the selected drawer (a future "Caja fuerte" button goes here). */}
-              {canTransact ? (
-                <Stack direction="row" spacing={1} sx={{ width: { xs: '100%', sm: 'auto' } }}>
-                  <Button variant="outlined" size="small" onClick={() => setMovementDialogOpen(true)} sx={{ flex: 1, whiteSpace: 'nowrap' }}>
-                    Entrada / salida de efectivo
+              {/* Actions of the selected drawer. The safe keeps its money between shifts: always available. */}
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ width: { xs: '100%', sm: 'auto' } }}>
+                {registerId ? (
+                  <Button variant="outlined" size="small" onClick={() => setSafeOpen(true)} sx={{ flex: { xs: '1 0 100%', sm: 'none' }, whiteSpace: 'nowrap' }}>
+                    Caja fuerte
                   </Button>
-                  <Button variant="outlined" size="small" color="warning" onClick={() => setClosingDialogOpen(true)} sx={{ whiteSpace: 'nowrap' }}>
-                    Cerrar caja
-                  </Button>
-                </Stack>
-              ) : null}
+                ) : null}
+                {canTransact ? (
+                  <>
+                    <Button variant="outlined" size="small" onClick={() => setMovementDialogOpen(true)} sx={{ flex: 1, whiteSpace: 'nowrap' }}>
+                      Entrada / salida de efectivo
+                    </Button>
+                    <Button variant="outlined" size="small" color="warning" onClick={() => setClosingDialogOpen(true)} sx={{ whiteSpace: 'nowrap' }}>
+                      Cerrar caja
+                    </Button>
+                  </>
+                ) : null}
+              </Stack>
             </>
           }
         />
@@ -917,7 +926,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
 
       {registerId && cashStatus && !cashStatus.hasOpenSession && !cashStatus.requiresPriorClosing ? (
         <CashOpeningDialog
-          open={openingDialogOpen}
+          open={openingDialogOpen && !safeOpen}
           cashRegisterId={registerId}
           registerLabel={registerLabel}
           onOpened={fetchCashStatus}
@@ -927,8 +936,9 @@ export function PosSalesWorkspace(): React.JSX.Element {
 
       {registerId && cashStatus?.requiresPriorClosing && cashStatus.session ? (
         <CashClosingDialog
-          open
+          open={!safeOpen}
           forced
+          onOpenSafe={() => setSafeOpen(true)}
           sessionId={cashStatus.session.id}
           registerLabel={registerLabel}
           onClose={() => {}}
@@ -976,6 +986,18 @@ export function PosSalesWorkspace(): React.JSX.Element {
             setDevAdjustOpen(false);
             fetchCashStatus();
           }}
+        />
+      ) : null}
+
+      {safeOpen && registerId ? (
+        <CashSafeDialog
+          key={`${registerId}-${user?.id}-${cashier?.employeeId}`}
+          cashRegisterId={registerId}
+          registerLabel={registerLabel}
+          drawer={status?.requiresPriorClosing ? 'pending' : canTransact ? 'open' : 'closed'}
+          cashInDrawer={status?.cashInDrawer ?? null}
+          onDrawerChanged={fetchCashStatus}
+          onClose={() => setSafeOpen(false)}
         />
       ) : null}
 

@@ -25,11 +25,13 @@ export interface CashClosingDialogProps {
   sessionId: number;
   registerLabel: string;
   forced?: boolean;
+  /** The forced dialog covers the page: offers the cash safe from here. */
+  onOpenSafe?: () => void;
   onClose: () => void;
   onClosed: () => void;
 }
 
-export function CashClosingDialog({ open, sessionId, registerLabel, forced, onClose, onClosed }: CashClosingDialogProps): React.JSX.Element {
+export function CashClosingDialog({ open, sessionId, registerLabel, forced, onOpenSafe, onClose, onClosed }: CashClosingDialogProps): React.JSX.Element {
   const [summary, setSummary] = React.useState<CashSessionSummary | null>(null);
   const [loadingSummary, setLoadingSummary] = React.useState(false);
   const [countedAmount, setCountedAmount] = React.useState('');
@@ -134,6 +136,11 @@ export function CashClosingDialog({ open, sessionId, registerLabel, forced, onCl
           </>
         ) : (
           <>
+            {forced && onOpenSafe ? (
+              <Button onClick={onOpenSafe} disabled={submitting} sx={{ mr: 'auto' }}>
+                Caja fuerte
+              </Button>
+            ) : null}
             {!forced ? (
               <Button onClick={onClose} disabled={submitting}>
                 Cancelar
