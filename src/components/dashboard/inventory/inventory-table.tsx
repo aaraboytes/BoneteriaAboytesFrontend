@@ -3,7 +3,6 @@
 import * as React from 'react';
 import {
   Alert,
-  Autocomplete,
   Badge,
   Box,
   Button,
@@ -42,6 +41,7 @@ import {
   Typography,
 } from '@mui/material';
 import apiClient from '@/lib/api-client';
+import { formatMoney } from '@/lib/format';
 import {
   CatalogQuery,
   clearFilters,
@@ -49,6 +49,7 @@ import {
   FilterOptions,
   FilterSelect,
   stockStatusOptions,
+  useFilterOptions,
 } from '../products/catalog-filters';
 import { MapLocationPicker } from '../products/map-location-picker';
 import { StoreMapDialog } from './store-map-dialog';
@@ -91,6 +92,8 @@ storeId?: number;
   departmentId?: number | null;
   genreId?: number | null;
   modelId?: number | null;
+  sizeId?: number | null;
+  colorId?: number | null;
 }
 
 export interface InventorySummary {
@@ -111,6 +114,22 @@ export interface InventorySort {
   direction: 'asc' | 'desc';
 }
 
+const editValues = (item: InventoryItem) => ({
+  description: item.description || '',
+  price: item.price || 0,
+  cost: item.cost || 0,
+  supplierId: item.supplierId ?? null,
+  departmentId: item.departmentId ?? null,
+  genreId: item.genreId ?? null,
+  modelId: item.modelId ?? null,
+  sizeId: item.sizeId ?? null,
+  colorId: item.colorId ?? null,
+  sku: item.sku || '',
+  mapLocation: Array.isArray(item.mapLocation) ? item.mapLocation : [],
+});
+
+export type ProductChanges = Partial<Record<keyof ReturnType<typeof editValues>, string | number | string[]>>;
+
 interface InventoryTableProps {
   /** The current page only; searching, filtering and sorting happen on the server. */
   items: InventoryItem[];
@@ -127,12 +146,19 @@ interface InventoryTableProps {
   loading?: boolean;
   onRefresh?: () => void;
   onAdjustStock?: (variantId: string, newStock: number) => Promise<void>;
-  onUpdateProduct?: (updatedItem: InventoryItem) => Promise<void>;
+  /** `changes` holds only the product fields that were edited. */
+  onUpdateProduct?: (item: InventoryItem, changes: ProductChanges, stockQuantity: number) => Promise<void>;
   onOpenTransfer?: () => void;
   onOpenIntake?: () => void;
   onOpenWithdrawal?: () => void;
   onOpenMissing?: () => void;
 }
+
+// The server sends "N/A" or "Sin Proveedor" for what was never filled in.
+const filled = (value?: string) => Boolean(value && value !== 'N/A');
+
+// Stays visible while the rest of the table scrolls sideways.
+const stickyActions = { position: 'sticky', right: 0, bgcolor: 'background.paper', borderLeft: 1, borderLeftColor: 'divider' } as const;
 
 const noSummary: InventorySummary = { totalSkus: 0, totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 };
 
@@ -168,33 +194,11 @@ export function InventoryTable({
   const [editItem, setEditItem] = React.useState<InventoryItem | null>(null);
   const [editTab, setEditTab] = React.useState<number>(0);
   const [saving, setSaving] = React.useState<boolean>(false);
-  const [editForm, setEditForm] = React.useState<{
-    description: string;
-    price: number;
-    cost: number;
-    provider: string;
-    department: string;
-    genre: string;
-    model: string;
-    size: string;
-    color: string;
-    sku: string;
-    stockQuantity: number;
-    mapLocation: string[];
-  }>({
-    description: '',
-    price: 0,
-    cost: 0,
-    provider: '',
-    department: '',
-    genre: '',
-    model: '',
-    size: '',
-    color: '',
-    sku: '',
+  const [editForm, setEditForm] = React.useState<ReturnType<typeof editValues> & { stockQuantity: number }>({
+    ...editValues({} as InventoryItem),
     stockQuantity: 0,
-    mapLocation: [],
   });
+  const { options: formOptions, reloadOptions: reloadFormOptions } = useFilterOptions('/Products/form-options');
 
   // The map shows where every product is, so it loads the whole inventory, only when opened.
   const [mapItems, setMapItems] = React.useState<InventoryItem[]>([]);
@@ -224,15 +228,6 @@ export function InventoryTable({
   const [newStockVal, setNewStockVal] = React.useState<number>(0);
   const [adjusting, setAdjusting] = React.useState(false);
 
-  // Choices for the edit form and the filters come from the whole catalog.
-  const names = (list: { name: string }[]) => Array.from(new Set(list.map((o) => o.name)));
-  const providerOptions = names(options.suppliers);
-  const departmentOptions = names(options.departments);
-  const genreOptions = names(options.genres);
-  const modelOptions = names(options.models);
-  const sizeOptions = names(options.sizes);
-  const colorOptions = names(options.colors);
-
   const handleSort = (property: InventorySort['sort']) => {
     const isAsc = sort.sort === property && sort.direction === 'asc';
     onSortChange({ sort: property, direction: isAsc ? 'desc' : 'asc' });
@@ -249,47 +244,77 @@ export function InventoryTable({
     setEditItem(item);
     setEditTab(0);
     setSaveError(null);
-    setEditForm({
-      description: item.description || '',
-      price: item.price || 0,
-      cost: item.cost || 0,
-      provider: item.provider || '',
-      department: item.department || '',
-      genre: item.genre || '',
-      model: item.model || '',
-      size: item.size || '',
-      color: item.color || '',
-      sku: item.sku || '',
-      stockQuantity: item.stockQuantity || 0,
-      mapLocation: item.mapLocation && Array.isArray(item.mapLocation) ? item.mapLocation : [],
-    });
+    setEditForm({ ...editValues(item), stockQuantity: item.stockQuantity || 0 });
+    reloadFormOptions();
   };
+
+  // Genre, model and color take room only when something on this page has them.
+  const showGenre = items.some((item) => filled(item.genre));
+  const showModel = items.some((item) => filled(item.model));
+  const showColor = items.some((item) => filled(item.color));
+  const columns = 8 + Number(showGenre) + Number(showModel) + Number(showColor);
+
+  const stockChip = (item: InventoryItem) => {
+    const isOut = item.stockQuantity <= 0;
+    const isLow = !isOut && item.stockQuantity <= 5;
+    return (
+      <Chip
+        label={isOut ? 'Agotado' : isLow ? `Poco stock · ${item.stockQuantity}` : `${item.stockQuantity} unid.`}
+        color={isOut ? 'error' : isLow ? 'warning' : 'success'}
+        variant={isOut ? 'filled' : 'outlined'}
+        size="small"
+        sx={{ fontWeight: 700, px: 1 }}
+      />
+    );
+  };
+
+  const editButton = (item: InventoryItem) => (
+    <Tooltip title="Editar producto y existencias">
+      <IconButton size="small" color="primary" aria-label={`Editar ${item.description}`} onClick={() => handleOpenEdit(item)}>
+        <EditIcon size={18} />
+      </IconButton>
+    </Tooltip>
+  );
+
+  const emptyState =
+    loading && items.length === 0 ? (
+      <Stack spacing={2} alignItems="center">
+        <CircularProgress size={40} />
+        <Typography variant="body2" color="text.secondary">
+          Cargando inventario…
+        </Typography>
+      </Stack>
+    ) : items.length === 0 ? (
+      <Stack spacing={1.5} alignItems="center">
+        <PackageIcon size={48} color="var(--mui-palette-text-disabled)" />
+        <Typography variant="h6" color="text.secondary">
+          No hay artículos que coincidan.
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Prueba con otra búsqueda o quita los filtros.
+        </Typography>
+        {hasFilters && (
+          <Button variant="outlined" size="small" onClick={handleClearFilters} sx={{ mt: 1 }}>
+            Quitar filtros
+          </Button>
+        )}
+      </Stack>
+    ) : null;
 
   const handleSaveProduct = async () => {
     if (!editItem) return;
     setSaving(true);
     setSaveError(null);
     try {
-      const updatedItem: InventoryItem = {
-        ...editItem,
-        description: editForm.description,
-        price: Number(editForm.price),
-        cost: Number(editForm.cost),
-        provider: editForm.provider,
-        department: editForm.department,
-        genre: editForm.genre,
-        model: editForm.model,
-        size: editForm.size,
-        color: editForm.color,
-        sku: editForm.sku,
-        stockQuantity: Number(editForm.stockQuantity),
-        mapLocation: editForm.mapLocation,
-      };
+      // Send only what was edited, so nothing else gets overwritten. A cleared list goes as 0.
+      const before = editValues(editItem);
+      const changes: ProductChanges = {};
+      for (const key of Object.keys(before) as (keyof typeof before)[]) {
+        if (JSON.stringify(before[key]) !== JSON.stringify(editForm[key])) changes[key] = editForm[key] ?? 0;
+      }
 
       if (onUpdateProduct) {
-        await onUpdateProduct(updatedItem);
-      } else if (onAdjustStock) {
-        await onAdjustStock(editItem.productVariantId, Number(editForm.stockQuantity));
+        await onUpdateProduct(editItem, changes, Number(editForm.stockQuantity));
       }
       setEditItem(null);
     } catch (e: any) {
@@ -534,8 +559,52 @@ export function InventoryTable({
       {/* Main Inventory Data Table */}
       <Card variant="outlined" sx={{ borderRadius: 2 }}>
         <Box sx={{ height: 4 }}>{loading ? <LinearProgress aria-label="Cargando inventario" /> : null}</Box>
-        <TableContainer sx={{ maxHeight: 680, overflowX: 'auto' }}>
-          <Table stickyHeader size="medium" sx={{ minWidth: 1050 }}>
+        {/* Phones: one card per article */}
+        <Stack divider={<Divider />} sx={{ display: { xs: 'flex', md: 'none' } }}>
+          {emptyState ? (
+            <Box sx={{ py: 6, px: 2, textAlign: 'center' }}>{emptyState}</Box>
+          ) : (
+            items.map((item) => {
+              const details = [
+                filled(item.provider) && item.provider !== 'Sin Proveedor' ? item.provider : null,
+                filled(item.genre) ? item.genre : null,
+                filled(item.model) ? item.model : null,
+                filled(item.size) ? `Talla ${item.size}` : null,
+                filled(item.color) ? item.color : null,
+              ].filter(Boolean);
+              return (
+                <Stack key={item.productVariantId || item.id} spacing={1} sx={{ p: 2 }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="subtitle2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>
+                        {item.description}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        #{item.productId || item.sku}
+                        {details.length > 0 ? ` · ${details.join(' · ')}` : ''}
+                      </Typography>
+                    </Box>
+                    {editButton(item)}
+                  </Stack>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Typography variant="subtitle2" fontWeight={700}>
+                      {formatMoney(item.price)}
+                    </Typography>
+                    {stockChip(item)}
+                  </Stack>
+                  {item.mapLocation?.length ? (
+                    <Typography variant="caption" color="text.secondary">
+                      Ubicación: {item.mapLocation.join(', ')}
+                    </Typography>
+                  ) : null}
+                </Stack>
+              );
+            })
+          )}
+        </Stack>
+
+        <TableContainer sx={{ display: { xs: 'none', md: 'block' }, maxHeight: 680, overflowX: 'auto' }}>
+          <Table stickyHeader size="medium" sx={{ minWidth: 900, '& .MuiTableCell-root': { px: 1.25 } }}>
             <TableHead>
               <TableRow>
                 <TableCell style={{ width: '10%' }}>
@@ -568,6 +637,7 @@ export function InventoryTable({
                   </TableSortLabel>
                 </TableCell>
 
+                {showGenre ? (
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
                     active={sort.sort === 'genre'}
@@ -577,7 +647,9 @@ export function InventoryTable({
                     Género
                   </TableSortLabel>
                 </TableCell>
+                ) : null}
 
+                {showModel ? (
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
                     active={sort.sort === 'model'}
@@ -587,6 +659,7 @@ export function InventoryTable({
                     Modelo
                   </TableSortLabel>
                 </TableCell>
+                ) : null}
 
                 <TableCell style={{ width: '9%' }}>
                   <TableSortLabel
@@ -598,6 +671,7 @@ export function InventoryTable({
                   </TableSortLabel>
                 </TableCell>
 
+                {showColor ? (
                 <TableCell style={{ width: '11%' }}>
                   <TableSortLabel
                     active={sort.sort === 'color'}
@@ -607,6 +681,7 @@ export function InventoryTable({
                     Color
                   </TableSortLabel>
                 </TableCell>
+                ) : null}
 
                 <TableCell align="right" style={{ width: '10%' }}>
                   <TableSortLabel
@@ -634,48 +709,21 @@ export function InventoryTable({
                   </Typography>
                 </TableCell>
 
-                <TableCell align="right" style={{ width: '5%' }}>
+                <TableCell align="right" sx={{ ...stickyActions, zIndex: 3 }} style={{ width: '5%' }}>
                   Acciones
                 </TableCell>
               </TableRow>
             </TableHead>
 
             <TableBody>
-              {loading && items.length === 0 ? (
+              {emptyState ? (
                 <TableRow>
-                  <TableCell colSpan={11} align="center" sx={{ py: 8 }}>
-                    <Stack spacing={2} alignItems="center">
-                      <CircularProgress size={40} />
-                      <Typography variant="body2" color="text.secondary">
-                        Cargando inventario…
-                      </Typography>
-                    </Stack>
-                  </TableCell>
-                </TableRow>
-              ) : items.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={11} align="center" sx={{ py: 8 }}>
-                    <Stack spacing={1.5} alignItems="center">
-                      <PackageIcon size={48} color="var(--mui-palette-text-disabled)" />
-                      <Typography variant="h6" color="text.secondary">
-                        No hay artículos que coincidan.
-                      </Typography>
-                      <Typography variant="body2" color="text.disabled">
-                        Prueba con otra búsqueda o quita los filtros.
-                      </Typography>
-                      {hasFilters && (
-                        <Button variant="outlined" size="small" onClick={handleClearFilters} sx={{ mt: 1 }}>
-                          Quitar filtros
-                        </Button>
-                      )}
-                    </Stack>
+                  <TableCell colSpan={columns} align="center" sx={{ py: 8 }}>
+                    {emptyState}
                   </TableCell>
                 </TableRow>
               ) : (
                 items.map((item) => {
-                  const isOut = item.stockQuantity <= 0;
-                  const isLow = item.stockQuantity > 0 && item.stockQuantity <= 5;
-
                   return (
                     <TableRow
                       hover
@@ -727,6 +775,7 @@ export function InventoryTable({
                         )}
                       </TableCell>
 
+                      {showGenre ? (
                       <TableCell>
                         {item.genre && item.genre !== 'N/A' ? (
                           <Chip label={item.genre} size="small" variant="outlined" sx={{ fontSize: 11, height: 20 }} />
@@ -736,7 +785,9 @@ export function InventoryTable({
                           </Typography>
                         )}
                       </TableCell>
+                      ) : null}
 
+                      {showModel ? (
                       <TableCell>
                         {item.model && item.model !== 'N/A' ? (
                           <Chip label={item.model} size="small" color="info" variant="outlined" sx={{ fontSize: 11, height: 20 }} />
@@ -746,6 +797,7 @@ export function InventoryTable({
                           </Typography>
                         )}
                       </TableCell>
+                      ) : null}
 
                       <TableCell>
                         {item.size && item.size !== 'N/A' ? (
@@ -763,6 +815,7 @@ export function InventoryTable({
                         )}
                       </TableCell>
 
+                      {showColor ? (
                       <TableCell>
                         {item.color && item.color !== 'N/A' ? (
                           <Chip label={item.color} size="small" variant="outlined" sx={{ fontSize: 11, height: 22 }} />
@@ -772,27 +825,20 @@ export function InventoryTable({
                           </Typography>
                         )}
                       </TableCell>
+                      ) : null}
 
                       <TableCell align="right">
                         <Typography variant="subtitle2" fontWeight={700} color="text.primary">
-                          ${item.price.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {formatMoney(item.price)}
                         </Typography>
                         {item.cost > 0 && (
                           <Typography variant="caption" color="text.disabled" display="block">
-                            Costo: ${item.cost.toFixed(2)}
+                            Costo: {formatMoney(item.cost)}
                           </Typography>
                         )}
                       </TableCell>
 
-                      <TableCell align="center">
-                        <Chip
-                          label={isOut ? 'Agotado' : isLow ? `Poco stock · ${item.stockQuantity}` : `${item.stockQuantity} unid.`}
-                          color={isOut ? 'error' : isLow ? 'warning' : 'success'}
-                          variant={isOut ? 'filled' : 'outlined'}
-                          size="small"
-                          sx={{ fontWeight: 700, px: 1 }}
-                        />
-                      </TableCell>
+                      <TableCell align="center">{stockChip(item)}</TableCell>
 
                       <TableCell>
                         {item.mapLocation && Array.isArray(item.mapLocation) && item.mapLocation.length > 0 ? (
@@ -814,12 +860,8 @@ export function InventoryTable({
                         )}
                       </TableCell>
 
-                      <TableCell align="right">
-                        <Tooltip title="Editar producto y existencias">
-                          <IconButton size="small" color="primary" aria-label={`Editar ${item.description}`} onClick={() => handleOpenEdit(item)}>
-                            <EditIcon size={18} />
-                          </IconButton>
-                        </Tooltip>
+                      <TableCell align="right" sx={{ ...stickyActions, zIndex: 1 }}>
+                        {editButton(item)}
                       </TableCell>
                     </TableRow>
                   );
@@ -931,44 +973,16 @@ export function InventoryTable({
 
                 <Grid container spacing={2}>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={providerOptions}
-                      value={editForm.provider || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, provider: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, provider: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Proveedor / Marca" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Proveedor / Marca" options={formOptions.suppliers} value={editForm.supplierId} onChange={(supplierId) => setEditForm((prev) => ({ ...prev, supplierId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={departmentOptions}
-                      value={editForm.department || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, department: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, department: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Departamento" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Departamento" options={formOptions.departments} value={editForm.departmentId} onChange={(departmentId) => setEditForm((prev) => ({ ...prev, departmentId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={genreOptions}
-                      value={editForm.genre || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, genre: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, genre: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Categoría / Género" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Categoría / Género" options={formOptions.genres} value={editForm.genreId} onChange={(genreId) => setEditForm((prev) => ({ ...prev, genreId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 3 }}>
-                    <Autocomplete
-                      options={modelOptions}
-                      value={editForm.model || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, model: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, model: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Modelo" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Modelo" options={formOptions.models} value={editForm.modelId} onChange={(modelId) => setEditForm((prev) => ({ ...prev, modelId }))} />
                   </Grid>
                 </Grid>
 
@@ -992,27 +1006,13 @@ export function InventoryTable({
                     />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 6 }}>
-                    <Autocomplete
-                      options={sizeOptions}
-                      value={editForm.size || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, size: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, size: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Talla / Medida" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Talla / Medida" options={formOptions.sizes} value={editForm.sizeId} onChange={(sizeId) => setEditForm((prev) => ({ ...prev, sizeId }))} />
                   </Grid>
                 </Grid>
 
                 <Grid container spacing={2}>
                   <Grid size={{ xs: 12, sm: 6 }}>
-                    <Autocomplete
-                      options={colorOptions}
-                      value={editForm.color || null}
-                      onChange={(_, newValue) => setEditForm((prev) => ({ ...prev, color: newValue || '' }))}
-                      onInputChange={(_, newInputValue) => setEditForm((prev) => ({ ...prev, color: newInputValue }))}
-                      freeSolo
-                      renderInput={(params) => <TextField {...params} label="Color" fullWidth />}
-                    />
+                    <FilterSelect size="medium" placeholder="Sin asignar" label="Color" options={formOptions.colors} value={editForm.colorId} onChange={(colorId) => setEditForm((prev) => ({ ...prev, colorId }))} />
                   </Grid>
                   <Grid size={{ xs: 12, sm: 6 }}>
                     <TextField
@@ -1020,7 +1020,7 @@ export function InventoryTable({
                       fullWidth
                       value={editItem.barcodes?.join(', ') || 'N/A'}
                       disabled
-                      helperText="Lectura desde código escaneado"
+                      helperText="No se edita aquí"
                     />
                   </Grid>
                 </Grid>

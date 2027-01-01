@@ -315,7 +315,7 @@ export function UserSessionDetailsDialog({ open, data, type, onClose }: UserSess
             <Typography variant="h6" sx={{ fontWeight: 700 }}>
               {data.employeeName}
             </Typography>
-            <Chip label={data.employeeRole} size="small" color="primary" variant="outlined" sx={{ mt: 0.5 }} />
+            <Chip label={data.employeeRole || 'Sin rol'} size="small" color="primary" variant="outlined" sx={{ mt: 0.5 }} />
           </Box>
 
           <Grid container spacing={2}>

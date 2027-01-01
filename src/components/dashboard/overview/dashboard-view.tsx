@@ -23,6 +23,8 @@ import dayjs from 'dayjs';
 import { paths } from '@/paths';
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
+import { formatDate } from '@/lib/format';
+import { PageHeader } from '@/components/core/page-header';
 
 import {
   amountTab,
@@ -185,6 +187,27 @@ export function DashboardView(): React.JSX.Element | null {
     return () => clearInterval(timer);
   }, [allowed]);
 
+  // An empty period offers a jump to the last day that did sell.
+  const empty = report?.summary.salesCount === 0;
+  const [lastSaleDay, setLastSaleDay] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!empty) return;
+    let active = true;
+    setLastSaleDay(null);
+    apiClient
+      .get<{ items: Array<{ date: string }> }>('/Sales/history', {
+        params: { pageSize: 1, status: 'Completed', storeId: storeId || undefined },
+      })
+      .then((res) => {
+        const last = res.data.items[0];
+        if (active && last) setLastSaleDay(dayjs(last.date).subtract(6, 'hour').format(FORMAT));
+      })
+      .catch((err) => console.error('Failed to fetch the last sale', err));
+    return () => {
+      active = false;
+    };
+  }, [empty, storeId]);
+
   if (userLoading || !allowed) return null;
 
   const days = dayjs(range.to).diff(dayjs(range.from), 'day') + 1;
@@ -196,17 +219,13 @@ export function DashboardView(): React.JSX.Element | null {
 
   return (
     <Stack spacing={3}>
-      <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ md: 'flex-end' }}>
-        <Stack spacing={0.5}>
-          <Typography variant="h4" component="h2">
-            Resumen
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            {report ? `${report.storeName} · ${dateRangeLabel(report.from, report.to)}` : 'Cargando…'}
-            {report && report.openSessions > 0 ? ` · ${report.openSessions} ${report.openSessions === 1 ? 'caja abierta' : 'cajas abiertas'}` : ''}
-          </Typography>
-        </Stack>
-        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+      <PageHeader
+        title="Resumen"
+        description={`${report ? `${report.storeName} · ${dateRangeLabel(report.from, report.to)}` : 'Cargando…'}${
+          report && report.openSessions > 0 ? ` · ${report.openSessions} ${report.openSessions === 1 ? 'caja abierta' : 'cajas abiertas'}` : ''
+        }`}
+        actions={
+          <>
           <TextField
             select
             size="small"
@@ -230,8 +249,9 @@ export function DashboardView(): React.JSX.Element | null {
               </IconButton>
             </span>
           </Tooltip>
-        </Stack>
-      </Stack>
+          </>
+        }
+      />
 
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} alignItems={{ md: 'center' }}>
         <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap role="group" aria-label="Periodo">
@@ -290,6 +310,26 @@ export function DashboardView(): React.JSX.Element | null {
           }
         >
           {error}
+        </Alert>
+      ) : null}
+
+      {empty && lastSaleDay && (lastSaleDay < range.from || lastSaleDay > range.to) ? (
+        <Alert
+          severity="info"
+          action={
+            <Button
+              color="inherit"
+              size="small"
+              onClick={() => {
+                setPreset('custom');
+                setRange({ from: lastSaleDay, to: lastSaleDay });
+              }}
+            >
+              Ver último día con ventas
+            </Button>
+          }
+        >
+          No hay ventas en este periodo. Las últimas fueron el {formatDate(lastSaleDay)}.
         </Alert>
       ) : null}
 

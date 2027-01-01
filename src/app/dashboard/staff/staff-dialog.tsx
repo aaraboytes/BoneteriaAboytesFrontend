@@ -6,7 +6,6 @@ import Button from '@mui/material/Button';
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
-import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
@@ -14,6 +13,7 @@ import TextField from '@mui/material/TextField';
 
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
+import { ConfirmDialog } from '@/components/core/confirm-dialog';
 import { errorMessage } from '@/components/dashboard/account/error-message';
 
 import type { StaffRecord, StoreOption } from './staff-client';
@@ -154,10 +154,17 @@ export function StaffDialog({ open, staff, stores, onClose, onSuccess }: StaffDi
                 value={form.username}
               />
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                <TextField fullWidth label="Rol" onChange={(e) => set({ role: e.target.value })} select value={form.role}>
+                <TextField
+                  fullWidth
+                  label="Rol"
+                  onChange={(e) => set({ role: e.target.value })}
+                  select
+                  slotProps={{ inputLabel: { shrink: true }, select: { displayEmpty: true } }}
+                  value={form.role}
+                >
                   {roles.map((role) => (
                     <MenuItem key={role} value={role}>
-                      {role}
+                      {role || 'Sin rol'}
                     </MenuItem>
                   ))}
                 </TextField>
@@ -227,23 +234,18 @@ export function StaffDialog({ open, staff, stores, onClose, onSuccess }: StaffDi
         </form>
       </Dialog>
 
-      <Dialog fullWidth maxWidth="xs" onClose={() => setConfirmOpen(false)} open={open ? confirmOpen : false}>
-        <DialogTitle>Desactivar empleado</DialogTitle>
-        <DialogContent>
-          <DialogContentText>
-            {staff?.fullName} ya no podrá iniciar sesión ni aparecerá en la lista de personal. Sus ventas y cortes se
-            conservan.
-          </DialogContentText>
-        </DialogContent>
-        <DialogActions>
-          <Button color="inherit" onClick={() => setConfirmOpen(false)}>
-            Cancelar
-          </Button>
-          <Button color="error" disabled={saving} onClick={handleDeactivate} variant="contained">
-            Desactivar
-          </Button>
-        </DialogActions>
-      </Dialog>
+      <ConfirmDialog
+        busy={saving}
+        confirmLabel="Desactivar"
+        destructive
+        onClose={() => setConfirmOpen(false)}
+        onConfirm={handleDeactivate}
+        open={open ? confirmOpen : false}
+        title="Desactivar empleado"
+      >
+        {staff?.fullName} ya no podrá iniciar sesión ni aparecerá en la lista de personal. Sus ventas y cortes se
+        conservan.
+      </ConfirmDialog>
     </React.Fragment>
   );
 }

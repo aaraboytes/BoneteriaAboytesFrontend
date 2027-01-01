@@ -26,11 +26,11 @@ export interface ResetPasswordParams {
 
 class AuthClient {
   async signUp(_: SignUpParams): Promise<{ error?: string }> {
-    return { error: 'Sign up not implemented' };
+    return { error: 'El registro no está disponible.' };
   }
 
   async signInWithOAuth(_: SignInWithOAuthParams): Promise<{ error?: string }> {
-    return { error: 'Social authentication not implemented' };
+    return { error: 'El inicio de sesión con redes sociales no está disponible.' };
   }
 
   async signInWithPassword(params: SignInWithPasswordParams): Promise<{ error?: string }> {
@@ -55,12 +55,12 @@ class AuthClient {
       if (status === 429) {
         return { error: 'Demasiados intentos. Espera un minuto e inténtalo de nuevo.' };
       }
-      return { error: 'Something went wrong' };
+      return { error: 'No se pudo iniciar sesión. Revisa tu conexión e inténtalo de nuevo.' };
     }
   }
 
   async resetPassword(_: ResetPasswordParams): Promise<{ error?: string }> {
-    return { error: 'Password reset not implemented' };
+    return { error: 'La recuperación de contraseña no está disponible.' };
   }
 
   async signOut(): Promise<{ error?: string }> {
@@ -89,7 +89,9 @@ class AuthClient {
 
     try {
       const response = await apiClient.get('Auth/me');
-      return { data: response.data };
+      // The API points every user at a placeholder image the frontend does not have: show initials instead.
+      const { avatarUrl, ...user } = response.data;
+      return { data: avatarUrl === '/assets/avatar.png' ? user : response.data };
     } catch (error: unknown) {
       console.error('Failed to fetch user in AuthClient:', error);
       return { data: null };

@@ -2,157 +2,152 @@
 
 import * as React from 'react';
 import {
-    Box,
+    Alert,
     Button,
     Dialog,
     DialogActions,
     DialogContent,
     DialogTitle,
+    InputAdornment,
+    MenuItem,
     Stack,
     TextField,
-    Typography,
-    Avatar,
-    IconButton,
-    FormControlLabel,
-    Checkbox,
-    Alert,
-    Autocomplete,
-    InputAdornment,
 } from '@mui/material';
-import { Camera as CameraIcon } from '@phosphor-icons/react/dist/ssr/Camera';
-import { X as XIcon } from '@phosphor-icons/react/dist/ssr/X';
 import apiClient from '@/lib/api-client';
+import { useUser } from '@/hooks/use-user';
+import { FilterSelect, useFilterOptions } from './catalog-filters';
 import { Product } from './products-table';
 import { MapLocationPicker } from './map-location-picker';
+
+/** What POST and PUT /Products take. When editing it holds only the edited fields. */
+export type ProductPayload = Record<string, string | number | string[]>;
 
 interface ProductDialogProps {
     open: boolean;
     onClose: () => void;
     /** Should reject with an Error (shown inline) if saving fails; the dialog stays open. */
-    onSave: (product: Partial<Product>) => Promise<void>;
+    onSave: (payload: ProductPayload) => Promise<void>;
     product?: Product | null;
 }
 
-export function ProductDialog({ open, onClose, onSave, product }: ProductDialogProps): React.JSX.Element {
-    const [formData, setFormData] = React.useState<Partial<Product>>({
-        name: '',
-        description: '',
-        price: 0,
-        quantity: undefined,
-        imageBase64: '',
-        isDefault: false,
-        mapLocation: [],
-    });
+interface FormValues {
+    description: string;
+    price: number | '';
+    supplierId: number | null;
+    departmentId: number | null;
+    genreId: number | null;
+    modelId: number | null;
+    sizeId: number | null;
+    colorId: number | null;
+    sku: string;
+    mapLocation: string[];
+}
 
-    const [availableLocations, setAvailableLocations] = React.useState<string[]>([]);
-    const [supplierOptions, setSupplierOptions] = React.useState<string[]>([]);
+function formValues(product: any): FormValues {
+    const variant = product?.variants?.[0];
+    return {
+        description: product?.description ?? '',
+        // The sale charges the variant's own price when it has one.
+        price: product ? (variant?.price > 0 ? variant.price : product.price) : '',
+        supplierId: product?.supplierId ?? null,
+        departmentId: product?.departmentId ?? null,
+        genreId: product?.genreId ?? null,
+        modelId: product?.modelId ?? null,
+        sizeId: variant?.sizeId ?? null,
+        colorId: variant?.colorId ?? null,
+        sku: variant?.sku ?? '',
+        mapLocation: Array.isArray(product?.mapLocation) ? product.mapLocation : [],
+    };
+}
+
+export function ProductDialog({ open, onClose, onSave, product }: ProductDialogProps): React.JSX.Element {
+    const { user } = useUser();
+    const canAddStock = Boolean(user?.permissions?.includes('inventory.adjust'));
+    const { options, reloadOptions } = useFilterOptions('/Products/form-options');
+
+    const [form, setForm] = React.useState<FormValues>(() => formValues(null));
+    const [barcode, setBarcode] = React.useState('');
+    const [initialStock, setInitialStock] = React.useState('');
+    const [stores, setStores] = React.useState<{ id: number; name: string }[]>([]);
+    const [storeId, setStoreId] = React.useState<number | ''>('');
     const [saving, setSaving] = React.useState(false);
     const [saveError, setSaveError] = React.useState<string | null>(null);
     const [touched, setTouched] = React.useState(false);
 
     React.useEffect(() => {
         if (!open) return;
-
-        const fetchSuppliers = async () => {
-            try {
-                const res = await apiClient.get('/Suppliers');
-                if (Array.isArray(res.data)) {
-                    const names = res.data.map((s: any) => s.name).filter(Boolean);
-                    setSupplierOptions(Array.from(new Set(names)).sort());
-                }
-            } catch (err) {
-                console.error('Failed to load suppliers:', err);
-            }
-        };
-
-        const fetchStoreMapLocations = async () => {
-            try {
-                const res = await apiClient.get('/Stores');
-                const stores = res.data || [];
-                const locationSet = new Set<string>();
-
-                stores.forEach((store: any) => {
-                    if (store.mapData) {
-                        try {
-                            const parsed = JSON.parse(store.mapData);
-                            const objects = parsed.objects || [];
-                            objects.forEach((obj: any) => {
-                                if (obj.customName) {
-                                    locationSet.add(obj.customName);
-                                }
-                                if (obj.text && typeof obj.text === 'string' && obj.text.trim().length > 0) {
-                                    locationSet.add(obj.text.trim());
-                                }
-                            });
-                        } catch (e) {
-                            console.error('Failed to parse mapData JSON for store', store.id, e);
-                        }
-                    }
-                });
-
-                if (locationSet.size === 0) {
-                    ['CAJA', 'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'C1', 'C2', 'C3', 'C4', 'C5'].forEach((l) => locationSet.add(l));
-                }
-
-                setAvailableLocations(Array.from(locationSet));
-            } catch (err) {
-                console.error('Failed to load store map locations', err);
-                setAvailableLocations(['CAJA', 'A1', 'A2', 'A3', 'A4', 'A5', 'B1', 'B2', 'B3', 'B4', 'B5', 'C1', 'C2', 'C3', 'C4', 'C5']);
-            }
-        };
-
-        fetchSuppliers();
-        fetchStoreMapLocations();
-    }, [open]);
-
-    React.useEffect(() => {
-        if (product) {
-            setFormData({
-                ...product,
-                mapLocation: product.mapLocation && Array.isArray(product.mapLocation) ? product.mapLocation : [],
-            });
-        } else {
-            setFormData({
-                name: '',
-                description: '',
-                price: 0,
-                quantity: undefined,
-                imageBase64: '',
-                isDefault: false,
-                mapLocation: [],
-            });
-        }
+        setForm(formValues(product));
+        setBarcode('');
+        setInitialStock('');
         setSaveError(null);
         setTouched(false);
-    }, [product, open]);
+        reloadOptions();
+    }, [product, open, reloadOptions]);
 
-    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onloadend = () => {
-                setFormData((prev) => ({ ...prev, imageBase64: reader.result as string }));
-            };
-            reader.readAsDataURL(file);
+    React.useEffect(() => {
+        if (!open || product) return;
+        apiClient
+            .get('/Stores')
+            .then((res) => {
+                setStores(res.data);
+                const own = res.data.find((s: { id: number }) => s.id === user?.storeId) ?? res.data[0];
+                setStoreId(own?.id ?? '');
+            })
+            .catch((err) => console.error('Failed to load stores', err));
+    }, [open, product, user?.storeId]);
+
+    const set = <K extends keyof FormValues>(key: K, value: FormValues[K]) => setForm((prev) => ({ ...prev, [key]: value }));
+
+    // With several variants, size, color and SKU belong to each one and are not edited here.
+    const singleVariant = !product || (product.variants?.length ?? 0) === 1;
+    const barcodes = (product?.variants ?? [])
+        .flatMap((v) => (v.barcodes ?? []) as Array<string | { barcode: string }>)
+        .map((b) => (typeof b === 'string' ? b : b.barcode))
+        .join(', ');
+
+    const before = formValues(product);
+    const nameMissing = !form.description.trim();
+    // Some imported products have no price; editing other fields must not force one.
+    const priceInvalid = (!product || form.price !== before.price) && !(Number(form.price) > 0);
+    const skuMissing = Boolean(product) && singleVariant && Boolean(before.sku) && !form.sku.trim();
+
+    const buildPayload = (): ProductPayload => {
+        const payload: ProductPayload = {};
+        for (const key of Object.keys(before) as (keyof FormValues)[]) {
+            if (JSON.stringify(before[key]) !== JSON.stringify(form[key])) payload[key] = form[key] ?? 0;
         }
+        if (!product) {
+            if (barcode.trim()) payload.barcode = barcode.trim();
+            if (canAddStock && Number(initialStock) > 0 && storeId !== '') {
+                payload.initialStock = Number(initialStock);
+                payload.storeId = storeId;
+            }
+        }
+        return payload;
     };
-
-    const nameMissing = !formData.name?.trim();
-    const priceInvalid = !(Number(formData.price) > 0);
 
     const handleSave = async () => {
         setTouched(true);
-        if (nameMissing || priceInvalid) return;
+        if (nameMissing || priceInvalid || skuMissing) return;
+        const payload = buildPayload();
+        if (product && Object.keys(payload).length === 0) {
+            onClose();
+            return;
+        }
         setSaving(true);
         setSaveError(null);
         try {
-            await onSave(formData);
+            await onSave(payload);
         } catch (err: any) {
             setSaveError(err?.message || 'No se pudo guardar el producto.');
         } finally {
             setSaving(false);
         }
     };
+
+    const select = (key: 'supplierId' | 'departmentId' | 'genreId' | 'modelId' | 'sizeId' | 'colorId', label: string, list: { id: number; name: string }[]) => (
+        <FilterSelect size="medium" placeholder="Sin asignar" label={label} options={list} value={form[key]} onChange={(value) => set(key, value)} />
+    );
 
     return (
         <Dialog open={open} onClose={saving ? undefined : onClose} fullWidth maxWidth="sm">
@@ -163,162 +158,112 @@ export function ProductDialog({ open, onClose, onSave, product }: ProductDialogP
                     e.preventDefault();
                     void handleSave();
                 }}
+                style={{ display: 'contents' }}
             >
-            <DialogContent dividers>
-                <Stack spacing={3}>
-                    <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-                        <Box sx={{ position: 'relative' }}>
-                            <Avatar
-                                src={formData.imageBase64 || undefined}
-                                sx={{ width: 120, height: 120, bgcolor: 'background.neutral' }}
-                                variant="rounded"
-                            >
-                                <CameraIcon size={32} />
-                            </Avatar>
-                            <input
-                                accept="image/*"
-                                type="file"
-                                id="product-image-upload"
-                                style={{ display: 'none' }}
-                                onChange={handleFileChange}
-                            />
-                            <label htmlFor="product-image-upload">
-                                <IconButton
-                                    component="span"
-                                    aria-label="Elegir imagen"
-                                    sx={{
-                                        position: 'absolute',
-                                        right: -8,
-                                        bottom: -8,
-                                        bgcolor: 'primary.main',
-                                        color: 'primary.contrastText',
-                                        '&:hover': { bgcolor: 'primary.dark' },
-                                    }}
-                                    size="small"
-                                >
-                                    <CameraIcon size={16} />
-                                </IconButton>
-                            </label>
-                            {formData.imageBase64 && (
-                                <IconButton
-                                    aria-label="Quitar imagen"
-                                    onClick={() => setFormData((prev) => ({ ...prev, imageBase64: '' }))}
-                                    sx={{
-                                        position: 'absolute',
-                                        right: -8,
-                                        top: -8,
-                                        bgcolor: 'error.main',
-                                        color: 'error.contrastText',
-                                        '&:hover': { bgcolor: 'error.dark' },
-                                    }}
-                                    size="small"
-                                >
-                                    <XIcon size={16} />
-                                </IconButton>
-                            )}
-                        </Box>
-                    </Box>
-
-                    <TextField
-                        label="Nombre del producto"
-                        required
-                        fullWidth
-                        autoFocus
-                        value={formData.name ?? ''}
-                        onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                        error={touched && nameMissing}
-                        helperText={touched && nameMissing ? 'Escribe el nombre del producto.' : ' '}
-                    />
-
-                    <TextField
-                        label="Descripción (opcional)"
-                        multiline
-                        rows={3}
-                        fullWidth
-                        value={formData.description}
-                        onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    />
-
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
-                        <Autocomplete
-                            options={supplierOptions}
-                            value={
-                                typeof formData.supplier === 'object' && formData.supplier
-                                    ? formData.supplier.name
-                                    : (formData.supplier || formData.provider || null)
-                            }
-                            onChange={(_, newValue) =>
-                                setFormData((prev) => ({ ...prev, provider: newValue || '', supplier: newValue || '' }))
-                            }
-                            onInputChange={(_, newInputValue) =>
-                                setFormData((prev) => ({ ...prev, provider: newInputValue, supplier: newInputValue }))
-                            }
-                            freeSolo
-                            fullWidth
-                            renderInput={(params) => <TextField {...params} label="Proveedor / Marca" fullWidth />}
-                        />
+                <DialogContent dividers>
+                    <Stack spacing={2}>
                         <TextField
-                            label="Modelo"
+                            label="Nombre del producto"
+                            required
                             fullWidth
-                            value={typeof formData.model === 'object' && formData.model ? formData.model.name : (formData.model || '')}
-                            onChange={(e) => setFormData({ ...formData, model: e.target.value })}
-                            placeholder="Ej. Slim Fit, Modelo 2026, Clasico..."
+                            autoFocus
+                            value={form.description}
+                            onChange={(e) => set('description', e.target.value)}
+                            error={touched && nameMissing}
+                            helperText={touched && nameMissing ? 'Escribe el nombre del producto.' : undefined}
                         />
-                    </Stack>
-
-                    <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
                         <TextField
                             label="Precio de venta"
                             required
                             fullWidth
                             type="number"
-                            value={formData.price ?? ''}
-                            onChange={(e) => setFormData({ ...formData, price: Math.max(0, parseFloat(e.target.value) || 0) })}
+                            value={form.price}
+                            onChange={(e) => set('price', e.target.value === '' ? '' : Math.max(0, Number(e.target.value)))}
                             slotProps={{ htmlInput: { min: 0, step: '0.01' }, input: { startAdornment: <InputAdornment position="start">$</InputAdornment> } }}
                             error={touched && priceInvalid}
-                            helperText={touched && priceInvalid ? 'El precio debe ser mayor que $0.' : ' '}
+                            helperText={touched && priceInvalid ? 'El precio debe ser mayor que $0.' : undefined}
                         />
-                        <TextField
-                            label="Existencia inicial (opcional)"
-                            fullWidth
-                            type="number"
-                            value={formData.quantity ?? ''}
-                            onChange={(e) => setFormData({ ...formData, quantity: e.target.value ? Math.max(0, parseInt(e.target.value, 10)) : undefined })}
-                            slotProps={{ htmlInput: { min: 0, step: 1 } }}
-                            helperText="Déjalo vacío si vas a registrar la entrada después."
-                        />
+
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ '& > *': { flex: 1 } }}>
+                            {select('supplierId', 'Proveedor / Marca', options.suppliers)}
+                            {select('modelId', 'Modelo', options.models)}
+                        </Stack>
+                        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ '& > *': { flex: 1 } }}>
+                            {select('departmentId', 'Departamento', options.departments)}
+                            {select('genreId', 'Categoría / Género', options.genres)}
+                        </Stack>
+
+                        {singleVariant ? (
+                            <>
+                                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ '& > *': { flex: 1 } }}>
+                                    {select('sizeId', 'Talla / Medida', options.sizes)}
+                                    {select('colorId', 'Color', options.colors)}
+                                </Stack>
+                                <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                                    <TextField
+                                        label="SKU"
+                                        fullWidth
+                                        value={form.sku}
+                                        onChange={(e) => set('sku', e.target.value)}
+                                        error={touched && skuMissing}
+                                        helperText={touched && skuMissing ? 'El SKU no puede quedar vacío.' : product ? undefined : 'Si lo dejas vacío se genera uno.'}
+                                    />
+                                    {product ? (
+                                        <TextField label="Código de barras" fullWidth disabled value={barcodes || 'Sin código'} helperText="No se edita aquí" />
+                                    ) : (
+                                        <TextField
+                                            label="Código de barras"
+                                            fullWidth
+                                            value={barcode}
+                                            onChange={(e) => setBarcode(e.target.value)}
+                                            // A barcode reader ends with Enter; that must not save the form.
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter') e.preventDefault();
+                                            }}
+                                            helperText="Escanéalo o déjalo vacío para generarlo."
+                                        />
+                                    )}
+                                </Stack>
+                            </>
+                        ) : null}
+
+                        {!product && canAddStock ? (
+                            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+                                <TextField
+                                    label="Existencia inicial (opcional)"
+                                    fullWidth
+                                    type="number"
+                                    value={initialStock}
+                                    onChange={(e) => setInitialStock(e.target.value ? String(Math.max(0, Math.trunc(Number(e.target.value)))) : '')}
+                                    slotProps={{ htmlInput: { min: 0, step: 1 } }}
+                                />
+                                <TextField
+                                    select
+                                    label="Sucursal de la existencia"
+                                    fullWidth
+                                    value={storeId}
+                                    onChange={(e) => setStoreId(Number(e.target.value))}
+                                >
+                                    {stores.map((s) => (
+                                        <MenuItem key={s.id} value={s.id}>
+                                            {s.name}
+                                        </MenuItem>
+                                    ))}
+                                </TextField>
+                            </Stack>
+                        ) : null}
+
+                        <MapLocationPicker selectedLocations={form.mapLocation} onChange={(locations) => set('mapLocation', locations)} />
+
+                        {saveError ? <Alert severity="error">{saveError}</Alert> : null}
                     </Stack>
-
-                    <MapLocationPicker
-                        selectedLocations={formData.mapLocation || []}
-                        onChange={(locations) => setFormData((prev) => ({ ...prev, mapLocation: locations }))}
-                    />
-
-                    <FormControlLabel
-                        control={
-                            <Checkbox 
-                                checked={formData.isDefault} 
-                                onChange={(e) => setFormData({ ...formData, isDefault: e.target.checked })} 
-                            />
-                        }
-                        label={
-                            <Box>
-                                <Typography variant="body1">Producto predeterminado</Typography>
-                                <Typography variant="caption" color="text.secondary">
-                                    Al marcarlo, deja de ser predeterminado cualquier otro producto.
-                                </Typography>
-                            </Box>
-                        }
-                    />
-                    {saveError ? <Alert severity="error">{saveError}</Alert> : null}
-                </Stack>
-            </DialogContent>
-            <DialogActions>
-                <Button onClick={onClose} color="inherit" disabled={saving}>Cancelar</Button>
-                <Button type="submit" variant="contained" disabled={saving}>
-                    {saving ? 'Guardando…' : product ? 'Guardar cambios' : 'Agregar producto'}
-                </Button>
-            </DialogActions>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={onClose} color="inherit" disabled={saving}>Cancelar</Button>
+                    <Button type="submit" variant="contained" disabled={saving}>
+                        {saving ? 'Guardando…' : product ? 'Guardar cambios' : 'Agregar producto'}
+                    </Button>
+                </DialogActions>
             </form>
         </Dialog>
     );

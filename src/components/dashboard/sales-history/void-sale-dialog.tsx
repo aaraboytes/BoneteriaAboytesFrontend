@@ -11,6 +11,7 @@ import Stack from '@mui/material/Stack';
 import Typography from '@mui/material/Typography';
 import Alert from '@mui/material/Alert';
 import apiClient from '@/lib/api-client';
+import { formatMoney } from '@/lib/format';
 
 export interface VoidSaleDialogProps {
   open: boolean;
@@ -72,7 +73,7 @@ export function VoidSaleDialog({ open, sale, onClose, onVoided }: VoidSaleDialog
         <Stack spacing={2} sx={{ mt: 1 }}>
           {sale ? (
             <Typography variant="body2" color="text.secondary">
-              Venta <strong>{sale.folio ?? `#${sale.id}`}</strong> por <strong>${sale.total.toFixed(2)}</strong>. El inventario se
+              Venta <strong>{sale.folio ?? `#${sale.id}`}</strong> por <strong>{formatMoney(sale.total)}</strong>. El inventario se
               repone y el efectivo deja de contar en la caja.
             </Typography>
           ) : null}

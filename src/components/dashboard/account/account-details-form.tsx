@@ -14,6 +14,7 @@ import Grid from '@mui/material/Grid';
 import TextField from '@mui/material/TextField';
 
 import apiClient from '@/lib/api-client';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
 import { useUser } from '@/hooks/use-user';
 
 import { errorMessage } from './error-message';
@@ -66,7 +67,7 @@ export function AccountDetailsForm(): React.JSX.Element {
 
   const readOnly = [
     { label: 'Usuario', value: user.username ?? '' },
-    { label: 'Rol', value: user.role },
+    { label: 'Rol', value: user.role || 'Sin rol' },
     { label: 'Sucursal', value: storeName },
   ];
 
@@ -92,8 +93,8 @@ export function AccountDetailsForm(): React.JSX.Element {
               </Grid>
             ))}
           </Grid>
-          {message ? (
-            <Alert severity={message.type} sx={{ mt: 2 }}>
+          {message?.type === 'error' ? (
+            <Alert severity="error" sx={{ mt: 2 }}>
               {message.text}
             </Alert>
           ) : null}
@@ -105,6 +106,7 @@ export function AccountDetailsForm(): React.JSX.Element {
           </Button>
         </CardActions>
       </Card>
+      <NoticeSnackbar message={message?.type === 'success' ? message.text : null} onClose={() => setMessage(null)} />
     </form>
   );
 }

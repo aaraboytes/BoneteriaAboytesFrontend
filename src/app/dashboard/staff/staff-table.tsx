@@ -85,7 +85,7 @@ export function StaffTable({
                       <Typography fontWeight={700} variant="subtitle2">
                         {row.fullName}
                       </Typography>
-                      <Chip color={getRoleColor(row.role)} label={row.role} size="small" sx={{ fontWeight: 600 }} />
+                      <Chip color={getRoleColor(row.role)} label={row.role || 'Sin rol'} size="small" sx={{ fontWeight: 600 }} />
                     </Stack>
                     <Typography color="text.secondary" variant="caption">
                       @{row.username} · {storeName(row)}
@@ -116,7 +116,7 @@ export function StaffTable({
                   <TableCell>{row.fullName}</TableCell>
                   <TableCell>@{row.username}</TableCell>
                   <TableCell>
-                    <Chip color={getRoleColor(row.role)} label={row.role} size="small" sx={{ fontWeight: 600 }} />
+                    <Chip color={getRoleColor(row.role)} label={row.role || 'Sin rol'} size="small" sx={{ fontWeight: 600 }} />
                   </TableCell>
                   <TableCell>{storeName(row)}</TableCell>
                 </TableRow>
@@ -143,6 +143,8 @@ export function StaffTable({
         page={page}
         rowsPerPage={rowsPerPage}
         rowsPerPageOptions={[5, 10, 25]}
+        // The label does not fit on a phone and pushed the next-page button off screen.
+        sx={{ '& .MuiTablePagination-selectLabel': { display: { xs: 'none', sm: 'block' } } }}
       />
     </Card>
   );

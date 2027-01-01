@@ -11,6 +11,8 @@ import Badge from '@mui/material/Badge';
 import Avatar from '@mui/material/Avatar';
 import Tooltip from '@mui/material/Tooltip';
 import Paper from '@mui/material/Paper';
+import Popover from '@mui/material/Popover';
+import Portal from '@mui/material/Portal';
 import InputAdornment from '@mui/material/InputAdornment';
 import Divider from '@mui/material/Divider';
 import Dialog from '@mui/material/Dialog';
@@ -111,7 +113,7 @@ function stringToColor(string: string) {
         hash = (string.codePointAt(i) ?? 0) + ((hash << 5) - hash);
     }
     const h = Math.abs(hash) % 360;
-    return `hsl(${h}, 60%, 45%)`;
+    return `hsl(${h}, 60%, 30%)`; // dark enough for white initials on any hue
 }
 
 function formatSeparatorDate(timestamp: string): string {
@@ -138,6 +140,15 @@ function shouldShowSeparator(currentMsg: Message, prevMsg: Message | null): bool
     return current.diff(prev, 'minute') >= 120;
 }
 
+
+// Sound preference saved per conversation from the chat window menu.
+function isThreadSoundEnabled(type: ThreadType, id: number): boolean {
+    try {
+        return localStorage.getItem(`chat-sound-${type}-${id}`) !== 'false';
+    } catch {
+        return true;
+    }
+}
 
 interface ChatWindowProps {
     thread: ChatThread;
@@ -265,8 +276,8 @@ function ChatWindow({ thread, currentUser, lastMessage, onClose, onMessageRead, 
     React.useEffect(() => {
         if (!lastMessage) return;
 
-        // Ignore messages received long before this window was opened (allow small grace period)
-        if (lastMessage.receivedAt && (mountTimeRef.current - lastMessage.receivedAt > 3000)) {
+        // Ignore messages received before this window was opened: they were already announced.
+        if (lastMessage.receivedAt && lastMessage.receivedAt < mountTimeRef.current) {
             return;
         }
 
@@ -667,7 +678,7 @@ function ChatWindow({ thread, currentUser, lastMessage, onClose, onMessageRead, 
                                                         {u.fullName}
                                                     </Typography>
                                                     <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.65rem' }}>
-                                                        {u.role}
+                                                        {u.role || 'Sin rol'}
                                                     </Typography>
                                                 </Box>
                                             </Stack>
@@ -720,7 +731,7 @@ export function ChatWidget(): React.JSX.Element | null {
     const { user } = useUser();
     
     // UI Layout States
-    const [isMenuExpanded, setIsMenuExpanded] = React.useState(false);
+    const [menuAnchor, setMenuAnchor] = React.useState<HTMLElement | null>(null);
     const [openThreads, setOpenThreads] = React.useState<ChatThread[]>([]);
     
     // Group Creation States
@@ -781,7 +792,7 @@ export function ChatWidget(): React.JSX.Element | null {
                 type: 'direct',
                 avatarUrl: u.avatarUrl,
                 unreadCount: u.unreadCount,
-                subtitle: u.role
+                subtitle: u.role || 'Sin rol'
             }));
 
             const groupThreads: ChatThread[] = userGroups.map(g => ({
@@ -803,6 +814,13 @@ export function ChatWidget(): React.JSX.Element | null {
             console.error('Failed to load chat data:', err);
         }
     }, [user]);
+
+    // New-message notices leave on their own so they do not stay over the page.
+    React.useEffect(() => {
+        if (notifications.length === 0) return;
+        const timer = setTimeout(() => setNotifications(prev => prev.slice(1)), 8000);
+        return () => clearTimeout(timer);
+    }, [notifications]);
 
     // Initialize SignalR and load initial data
     React.useEffect(() => {
@@ -889,33 +907,22 @@ export function ChatWidget(): React.JSX.Element | null {
                     return t;
                 }));
 
-                // If the sender's chatbox isn't open, open it automatically.
+                // Announce it without opening a window, which would cover the page (e.g. the "Cobrar" button).
                 if (!isThreadOpen) {
                     const threadId = isGroup ? staffGroupId! : senderId;
                     const threadType: ThreadType = isGroup ? 'group' : 'direct';
-                    // Note: the notification sound is played by the ChatWindow once it is
-                    // (auto-)opened below, so we don't play it here to avoid duplicate sounds.
-
-                    // Auto-open the sender's chatbox when a new message arrives and it isn't open yet.
-                    // Resolve the target thread from the fresh threads ref (fallback to a minimal thread).
-                    const resolvedThread = threadsRef.current.find(
-                        t => t.type === threadType && Number(t.id) === threadId
-                    ) || {
-                        id: threadId,
-                        name: isGroup ? (msg.senderName || 'Grupo') : (msg.senderName || 'Colega'),
-                        type: threadType,
-                        unreadCount: 0,
-                        subtitle: '',
-                    } as ChatThread;
-
-                    setOpenThreads(prev => {
-                        if (prev.some(t => Number(t.id) === Number(resolvedThread.id) && t.type === resolvedThread.type)) {
-                            return prev;
-                        }
-                        // Limit to max 3 simultaneous open chats to avoid screen overflow
-                        const next = [...prev, resolvedThread];
-                        return next.length > 3 ? next.slice(next.length - 3) : next;
-                    });
+                    if (isThreadSoundEnabled(threadType, threadId)) playChime();
+                    setNotifications(prev => [
+                        ...prev.filter(n => !(n.threadType === threadType && n.threadId === threadId)),
+                        {
+                            id: Number(msg.id),
+                            senderId,
+                            senderName: msg.senderName || (isGroup ? 'Grupo' : 'Colega'),
+                            text: msg.messageText,
+                            threadType,
+                            threadId,
+                        },
+                    ].slice(-3));
                 }
             }
         });
@@ -961,6 +968,7 @@ export function ChatWidget(): React.JSX.Element | null {
     };
 
     const handleThreadClick = (thread: ChatThread) => {
+        setMenuAnchor(null);
         setOpenThreads(prev => {
             if (prev.some(t => Number(t.id) === Number(thread.id) && t.type === thread.type)) {
                 return prev;
@@ -994,10 +1002,22 @@ export function ChatWidget(): React.JSX.Element | null {
     const totalUnread = threads.reduce((sum, t) => sum + t.unreadCount, 0);
 
     return (
-        <Box sx={{ position: 'fixed', bottom: 0, right: { xs: 8, sm: 24 }, maxWidth: 'calc(100vw - 16px)', zIndex: 1200, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'flex-end', gap: { xs: 1, sm: 2 }, pointerEvents: 'none' }}>
-            
+        <>
+            <Tooltip title="Chat de Personal">
+                <IconButton
+                    aria-label={`Chat de Personal${totalUnread > 0 ? `, ${totalUnread} sin leer` : ''}`}
+                    aria-haspopup="dialog"
+                    onClick={(e) => setMenuAnchor(e.currentTarget)}
+                >
+                    <Badge badgeContent={totalUnread} color="error">
+                        <ChatIcon />
+                    </Badge>
+                </IconButton>
+            </Tooltip>
+
+            <Portal>
             {/* Real-time Toast Notifications Box */}
-            <Stack spacing={1} sx={{ mb: 2, pointerEvents: 'auto', maxWidth: 280, alignItems: 'flex-end' }}>
+            <Stack role="status" spacing={1} sx={{ position: 'fixed', top: 72, right: { xs: 8, sm: 24 }, zIndex: 1200, maxWidth: 280, alignItems: 'flex-end' }}>
                 {notifications.map(n => (
                     <Card 
                         key={n.id} 
@@ -1039,6 +1059,7 @@ export function ChatWidget(): React.JSX.Element | null {
             </Stack>
 
             {/* Active Floating Chat Windows */}
+            <Box sx={{ position: 'fixed', bottom: 0, right: { xs: 8, sm: 24 }, maxWidth: 'calc(100vw - 16px)', zIndex: 1200, display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: 'flex-end', gap: { xs: 1, sm: 2 }, pointerEvents: 'none' }}>
             {openThreads.map(thread => (
                 <ChatWindow
                     key={`${thread.type}-${thread.id}`}
@@ -1052,55 +1073,23 @@ export function ChatWidget(): React.JSX.Element | null {
                 />
             ))}
 
-            {/* Expandable Menu Thread List */}
-            <Paper 
-                elevation={4} 
-                sx={{ 
-                    width: 280,
-                    maxWidth: '100%',
-                    height: isMenuExpanded ? 400 : 44,
-                    maxHeight: { xs: 'calc(100dvh - 80px)', sm: 'none' },
-                    display: 'flex', 
-                    flexDirection: 'column', 
-                    borderRadius: '12px 12px 0 0', 
-                    overflow: 'hidden', 
-                    pointerEvents: 'auto',
-                    border: '1px solid',
-                    borderColor: 'divider',
-                    transition: 'height 0.2s ease-in-out'
-                }}
+            </Box>
+            </Portal>
+
+            {/* Conversation list, opened from the header icon */}
+            <Popover
+                anchorEl={menuAnchor}
+                open={menuAnchor !== null}
+                onClose={() => setMenuAnchor(null)}
+                anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+                transformOrigin={{ vertical: 'top', horizontal: 'right' }}
+                slotProps={{ paper: { sx: { width: 320, maxWidth: 'calc(100vw - 16px)', height: 440, maxHeight: 'calc(100dvh - 80px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' } } }}
             >
-                {/* Collapsed/Expanded Header Toggle */}
-                <Stack 
-                    direction="row" 
-                    alignItems="center" 
-                    justifyContent="space-between" 
-                    sx={{ 
-                        px: 1.5, 
-                        py: 1.2, 
-                        bgcolor: 'background.paper', 
-                        borderBottom: isMenuExpanded ? '1px solid' : 'none',
-                        borderColor: 'divider',
-                        cursor: 'pointer'
-                    }}
-                    onClick={() => setIsMenuExpanded(prev => !prev)}
-                >
-                    <Stack direction="row" alignItems="center" spacing={1}>
-                        <Badge badgeContent={totalUnread} color="error">
-                            <ChatIcon size={20} color="#1976d2" weight="fill" />
-                        </Badge>
-                        <Typography variant="subtitle2" sx={{ fontWeight: 700, fontSize: '0.85rem' }}>
-                            {'Chat de Personal'}
-                        </Typography>
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>
-                        {isMenuExpanded ? 'Ocultar' : 'Mostrar'}
-                    </Typography>
-                </Stack>
+                <Typography component="h2" variant="subtitle2" sx={{ fontWeight: 700, px: 1.5, pt: 1.5 }}>
+                    Chat de Personal
+                </Typography>
 
                 {/* List Body */}
-                {isMenuExpanded && (
-                    <>
                         {/* Search field */}
                         <Box sx={{ p: 1 }}>
                             <TextField
@@ -1239,9 +1228,7 @@ export function ChatWidget(): React.JSX.Element | null {
                                 </>
                             )}
                         </Box>
-                    </>
-                )}
-            </Paper>
+            </Popover>
 
             {/* Create Group Chat Dialog */}
             <Dialog open={isCreateDialogOpen} onClose={() => setIsCreateDialogOpen(false)} maxWidth="xs" fullWidth sx={{ pointerEvents: 'auto' }}>
@@ -1302,7 +1289,7 @@ export function ChatWidget(): React.JSX.Element | null {
                                                         {u.fullName}
                                                     </Typography>
                                                     <Typography variant="caption" color="text.secondary" sx={{ fontSize: '0.65rem' }}>
-                                                        {u.role}
+                                                        {u.role || 'Sin rol'}
                                                     </Typography>
                                                 </Box>
                                             </Stack>
@@ -1325,6 +1312,6 @@ export function ChatWidget(): React.JSX.Element | null {
                     </Button>
                 </DialogActions>
             </Dialog>
-        </Box>
+        </>
     );
 }

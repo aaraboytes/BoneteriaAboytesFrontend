@@ -23,24 +23,41 @@ import { Door, DoorOpen, PencilSimple, Plus, Trash, VideoCamera, Crosshair, Stor
 import NextLink from 'next/link';
 
 import apiClient from '@/lib/api-client';
+import { formatDateTime } from '@/lib/format';
 import { paths } from '@/paths';
+import { PageHeader } from '@/components/core/page-header';
 
 import { CameraDialog } from './camera-dialog';
 import { apiErrorMessage, type Camera, type StoreOption } from './types';
 import { ZoneEditorDialog } from './zone-editor-dialog';
 
-function formatSince(dateStr: string | null): string {
-  if (!dateStr) return '';
-  return new Date(dateStr).toLocaleString('es-MX', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true });
-}
-
-function DoorChip({ camera }: { camera: Camera }): React.JSX.Element {
+// Without a connection (or with the camera turned off) the stored state may no longer be true, so
+// it is shown as the last known one, dated with the last time the camera reported.
+function DoorStatus({ camera }: { camera: Camera }): React.JSX.Element {
   if (!camera.zone || !camera.calibratedAt) {
-    return <Chip size="small" variant="outlined" label={camera.zone ? 'Sin calibrar' : 'Sin zona'} />;
+    return <Chip size="small" variant="outlined" label={camera.zone ? 'Sin calibrar' : 'Sin zona'} sx={{ alignSelf: 'flex-start' }} />;
   }
-  if (camera.doorState === 'OPEN') return <Chip size="small" color="warning" icon={<DoorOpen size={16} />} label="Puerta abierta" />;
-  if (camera.doorState === 'CLOSED') return <Chip size="small" color="success" icon={<Door size={16} />} label="Puerta cerrada" />;
-  return <Chip size="small" variant="outlined" label="Estado desconocido" />;
+  const door = camera.doorState === 'OPEN' ? 'Puerta abierta' : camera.doorState === 'CLOSED' ? 'Puerta cerrada' : null;
+  if (!door) return <Chip size="small" variant="outlined" label="Estado desconocido" sx={{ alignSelf: 'flex-start' }} />;
+
+  const icon = camera.doorState === 'OPEN' ? <DoorOpen size={16} /> : <Door size={16} />;
+  const live = camera.online && camera.isActive;
+  const at = formatDateTime(live ? camera.doorStateChangedAt : camera.lastSeenAt);
+
+  return (
+    <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
+      {live ? (
+        <Chip size="small" color={camera.doorState === 'OPEN' ? 'warning' : 'success'} icon={icon} label={door} />
+      ) : (
+        <Chip size="small" variant="outlined" icon={icon} label={`Último estado conocido: ${door}`} />
+      )}
+      {at ? (
+        <Typography variant="caption" color="text.secondary">
+          {live ? `desde ${at}` : `Última señal: ${at}`}
+        </Typography>
+      ) : null}
+    </Stack>
+  );
 }
 
 export function CamerasPanel(): React.JSX.Element {
@@ -98,25 +115,30 @@ export function CamerasPanel(): React.JSX.Element {
 
   return (
     <Stack spacing={3}>
-      <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={2}>
-        <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 720 }}>
-          Cada cámara vigila una puerta. Cuando se abre o se cierra, el evento aparece en{' '}
-          <Box component={NextLink} href={paths.dashboard.activity} sx={{ color: 'primary.main' }}>
-            Actividad
-          </Box>
-          .
-        </Typography>
-        <Button
-          variant="contained"
-          startIcon={<Plus size={18} />}
-          onClick={() => {
-            setEditing(null);
-            setDialogOpen(true);
-          }}
-        >
-          Añadir cámara
-        </Button>
-      </Stack>
+      <PageHeader
+        title="Seguridad"
+        description={
+          <>
+            Cada cámara vigila una puerta. Cuando se abre o se cierra, el evento aparece en{' '}
+            <Box component={NextLink} href={paths.dashboard.activity} sx={{ color: 'primary.main' }}>
+              Actividad
+            </Box>
+            .
+          </>
+        }
+        actions={
+          <Button
+            variant="contained"
+            startIcon={<Plus size={18} />}
+            onClick={() => {
+              setEditing(null);
+              setDialogOpen(true);
+            }}
+          >
+            Añadir cámara
+          </Button>
+        }
+      />
 
       {error ? <Alert severity="error">{error}</Alert> : null}
 
@@ -165,14 +187,7 @@ export function CamerasPanel(): React.JSX.Element {
                       />
                     </Stack>
 
-                    <Stack direction="row" spacing={1} alignItems="center">
-                      <DoorChip camera={camera} />
-                      {camera.doorStateChangedAt && camera.calibratedAt ? (
-                        <Typography variant="caption" color="text.secondary">
-                          desde {formatSince(camera.doorStateChangedAt)}
-                        </Typography>
-                      ) : null}
-                    </Stack>
+                    <DoorStatus camera={camera} />
 
                     {camera.lastError ? (
                       <Alert severity="warning" sx={{ py: 0 }}>

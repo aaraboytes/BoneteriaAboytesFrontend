@@ -2,9 +2,9 @@ import * as React from 'react';
 import type { Metadata } from 'next';
 import Grid from '@mui/material/Grid';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
 
 import { config } from '@/config';
+import { PageHeader } from '@/components/core/page-header';
 import { AccountDetailsForm } from '@/components/dashboard/account/account-details-form';
 import { AccountInfo } from '@/components/dashboard/account/account-info';
 
@@ -13,9 +13,7 @@ export const metadata = { title: `Mi perfil | Dashboard | ${config.site.name}` }
 export default function Page(): React.JSX.Element {
   return (
     <Stack spacing={3}>
-      <div>
-        <Typography variant="h4">Mi perfil</Typography>
-      </div>
+      <PageHeader title="Mi perfil" />
       <Grid container spacing={3}>
         <Grid
           size={{

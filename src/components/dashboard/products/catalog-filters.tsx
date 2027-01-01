@@ -61,14 +61,15 @@ export interface FilterOptions {
 
 const noOptions: FilterOptions = { suppliers: [], departments: [], genres: [], models: [], sizes: [], colors: [] };
 
-export function useFilterOptions(): { options: FilterOptions; reloadOptions: () => void } {
+// The filters list what products use; the forms ('/Products/form-options') list every choice.
+export function useFilterOptions(url = '/Products/filter-options'): { options: FilterOptions; reloadOptions: () => void } {
   const [options, setOptions] = React.useState<FilterOptions>(noOptions);
   const reloadOptions = React.useCallback(() => {
     apiClient
-      .get('/Products/filter-options')
+      .get(url)
       .then((res) => setOptions(res.data))
       .catch((err) => console.error('Failed to load filter options', err));
-  }, []);
+  }, [url]);
   React.useEffect(reloadOptions, [reloadOptions]);
   return { options, reloadOptions };
 }
@@ -127,9 +128,10 @@ interface FilterSelectProps<V> {
   options: ReadonlyArray<{ id: V; name: string }>;
   value: V | null;
   onChange: (value: V | null) => void;
+  size?: 'small' | 'medium';
 }
 
-export function FilterSelect<V extends number | string>({ label, placeholder = 'Todos', options, value, onChange }: FilterSelectProps<V>): React.JSX.Element {
+export function FilterSelect<V extends number | string>({ label, placeholder = 'Todos', options, value, onChange, size = 'small' }: FilterSelectProps<V>): React.JSX.Element {
   return (
     <Autocomplete
       options={options}
@@ -137,7 +139,7 @@ export function FilterSelect<V extends number | string>({ label, placeholder = '
       onChange={(_, option) => onChange(option?.id ?? null)}
       getOptionLabel={(o) => o.name}
       getOptionKey={(o) => o.id}
-      renderInput={(params) => <TextField {...params} label={label} size="small" placeholder={placeholder} variant="outlined" />}
+      renderInput={(params) => <TextField {...params} label={label} size={size} placeholder={placeholder} variant="outlined" />}
     />
   );
 }

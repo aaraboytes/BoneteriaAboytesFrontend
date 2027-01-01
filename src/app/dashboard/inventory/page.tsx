@@ -1,11 +1,13 @@
 'use client';
 
 import * as React from 'react';
-import { Stack, Typography, Alert, Button, Snackbar } from '@mui/material';
+import { Stack, Alert, Button } from '@mui/material';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
+import { PageHeader } from '@/components/core/page-header';
 import apiClient from '@/lib/api-client';
 import { useUser } from '@/hooks/use-user';
 import { emptyCatalogQuery, useFilterOptions, usePagedList } from '@/components/dashboard/products/catalog-filters';
-import { InventoryTable, InventoryItem, InventoryPageData, InventorySort } from '@/components/dashboard/inventory/inventory-table';
+import { InventoryTable, InventoryItem, InventoryPageData, InventorySort, ProductChanges } from '@/components/dashboard/inventory/inventory-table';
 import { StockTransferDialog } from '@/components/dashboard/inventory/stock-transfer-dialog';
 import { StockIntakeDialog } from '@/components/dashboard/inventory/stock-intake-dialog';
 import { StockWithdrawalDialog } from '@/components/dashboard/inventory/stock-withdrawal-dialog';
@@ -49,11 +51,7 @@ export default function InventoryPage(): React.JSX.Element {
   const [withdrawalDialogOpen, setWithdrawalDialogOpen] = React.useState(false);
   const [missingDialogOpen, setMissingDialogOpen] = React.useState(false);
 
-  // Toast Notification State
-  const [toast, setToast] = React.useState<{ open: boolean; message: string }>({
-    open: false,
-    message: '',
-  });
+  const [notice, setNotice] = React.useState<string | null>(null);
 
   const fetchStores = async () => {
     try {
@@ -102,64 +100,47 @@ export default function InventoryPage(): React.JSX.Element {
     }
   };
 
-  const handleUpdateProduct = async (updatedItem: InventoryItem) => {
-    const original = items.find((i) => i.productVariantId === updatedItem.productVariantId);
-    if (!original) return;
+  const handleUpdateProduct = async (item: InventoryItem, changes: ProductChanges, stockQuantity: number) => {
+    // The product first: if it is refused, the stock is untouched and saving again can't adjust twice.
+    if (Object.keys(changes).length > 0) {
+      try {
+        await apiClient.put(`/Products/${item.productId}`, { ...changes, variantId: item.productVariantId });
+      } catch (err: any) {
+        // Throwing keeps the edit dialog open with the reason, instead of showing the change as saved.
+        console.error('Failed to update product details on backend', err);
+        throw new Error(err?.response?.data?.message || 'No se pudieron guardar los datos del producto.');
+      }
+    }
 
-    // 1. Stock quantity adjustment if changed
-    if (original.stockQuantity !== updatedItem.stockQuantity) {
-      const delta = updatedItem.stockQuantity - original.stockQuantity;
+    if (stockQuantity !== item.stockQuantity) {
       try {
         await apiClient.post('/Inventory/adjust', {
-          productVariantId: updatedItem.productVariantId,
+          productVariantId: item.productVariantId,
           storeId: selectedStoreId,
-          quantityDelta: delta,
+          quantityDelta: stockQuantity - item.stockQuantity,
         });
       } catch (err: any) {
         console.error('Failed to adjust stock on backend', err);
+        refresh();
         throw new Error(err?.response?.data?.message || 'No se pudo ajustar el inventario.');
       }
     }
 
-    // 2. Product fields update if changed
-    try {
-      await apiClient.put(`/Products/${updatedItem.productId}`, {
-        id: updatedItem.productId,
-        description: updatedItem.description,
-        price: updatedItem.price,
-        cost: updatedItem.cost,
-        mapLocation: updatedItem.mapLocation,
-        // The API replaces the whole product: without these ids it would clear them.
-        supplierId: original.supplierId,
-        departmentId: original.departmentId,
-        genreId: original.genreId,
-        modelId: original.modelId,
-      });
-    } catch (err: any) {
-      // Throwing keeps the edit dialog open with the reason, instead of showing the change as saved.
-      console.error('Failed to update product details on backend', err);
-      throw new Error(err?.response?.data?.message || 'No se pudieron guardar los datos del producto.');
-    }
-
-    // 3. Reload: the row may move or change the summary
+    // Reload: the row may move or change the summary
     refresh();
   };
 
   const handleSuccessAction = (message: string) => {
-    setToast({ open: true, message });
+    setNotice(message);
     refresh();
   };
 
   return (
     <Stack spacing={3}>
-      <Stack spacing={0.5}>
-        <Typography variant="h4" component="h2" fontWeight={800} sx={{ fontSize: { xs: '1.5rem', sm: '2.125rem' } }}>
-          Inventario y Stock
-        </Typography>
-        <Typography variant="body2" color="text.secondary">
-          Existencias por sucursal. Ingresa mercancía, transfiérela entre tiendas o revisa qué falta.
-        </Typography>
-      </Stack>
+      <PageHeader
+        description="Existencias por sucursal. Ingresa mercancía, transfiérela entre tiendas o revisa qué falta."
+        title="Inventario y Stock"
+      />
 
           {(error || failed) && (
             <Alert
@@ -240,22 +221,7 @@ export default function InventoryPage(): React.JSX.Element {
         onSuccess={handleSuccessAction}
       />
 
-      {/* Toast Notification */}
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={6000}
-        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-      >
-        <Alert
-          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-          severity="success"
-          variant="filled"
-          sx={{ width: '100%', fontWeight: 700, borderRadius: 2 }}
-        >
-          {toast.message}
-        </Alert>
-      </Snackbar>
+      <NoticeSnackbar message={notice} onClose={() => setNotice(null)} />
     </Stack>
   );
 }

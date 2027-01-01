@@ -575,11 +575,11 @@ export function StockIntakeDialog({
 
           {/* List of Products to Add */}
           <Box>
-            <Stack direction="row" justifyContent="space-between" alignItems="center" sx={{ mb: 1.5 }}>
+            <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" useFlexGap spacing={1} sx={{ mb: 1.5 }}>
               <Typography variant="subtitle2" fontWeight={700}>
                 Productos a Ingresar ({intakeItems.length})
               </Typography>
-              <Stack direction="row" spacing={1}>
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                 <Button
                   size="small"
                   variant="outlined"
@@ -718,24 +718,6 @@ export function StockIntakeDialog({
         <Stack direction="row" spacing={1.5}>
           <Button variant="outlined" color="inherit" onClick={onClose} disabled={submitting}>
             Cancelar
-          </Button>
-          <Button
-            variant="outlined"
-            color="primary"
-            onClick={handleGenerateFormat}
-            startIcon={<FileArrowDownIcon size={18} />}
-            sx={{ borderRadius: 2, fontWeight: 700 }}
-          >
-            Generar formato (.xlsx)
-          </Button>
-          <Button
-            variant="outlined"
-            color="info"
-            onClick={handleImportButtonClick}
-            startIcon={<FileArrowUpIcon size={18} />}
-            sx={{ borderRadius: 2, fontWeight: 700 }}
-          >
-            Importar formato
           </Button>
         </Stack>
 

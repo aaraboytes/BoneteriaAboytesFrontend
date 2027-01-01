@@ -22,7 +22,7 @@ export const navItems = [
   { key: 'roles', title: 'Roles y Permisos', href: paths.dashboard.roles, icon: 'shield-check', group: 'Administración' },
   { key: 'security', title: 'Seguridad', href: paths.dashboard.security, icon: 'video-camera', group: 'Administración' },
   { key: 'activity', title: 'Actividad', href: paths.dashboard.activity, icon: 'pulse', group: 'Administración' },
-  // Reachable from the user menu in the header; kept here so the header can show the page title.
+  // Reachable from the user menu in the header, not from the sidebar.
   { key: 'settings', title: 'Configuración', href: paths.dashboard.settings, icon: 'gear-six', group: 'Administración', hidden: true },
   { key: 'account', title: 'Mi perfil', href: paths.dashboard.account, icon: 'user', group: 'Administración', hidden: true },
 ] satisfies (NavItemConfig & { group: NavGroup; hidden?: boolean })[];

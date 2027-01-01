@@ -13,6 +13,7 @@ import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
 
 import apiClient from '@/lib/api-client';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
 import { errorMessage } from '@/components/dashboard/account/error-message';
 
 const MIN_LENGTH = 8;
@@ -58,7 +59,7 @@ export function UpdatePasswordForm(): React.JSX.Element {
         <Divider />
         <CardContent>
           <Stack spacing={3} sx={{ maxWidth: 'sm' }}>
-            {message ? <Alert severity={message.type}>{message.text}</Alert> : null}
+            {message?.type === 'error' ? <Alert severity="error">{message.text}</Alert> : null}
             <TextField
               autoComplete="current-password"
               label="Contraseña actual"
@@ -93,6 +94,7 @@ export function UpdatePasswordForm(): React.JSX.Element {
           </Button>
         </CardActions>
       </Card>
+      <NoticeSnackbar message={message?.type === 'success' ? message.text : null} onClose={() => setMessage(null)} />
     </form>
   );
 }

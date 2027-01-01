@@ -11,6 +11,7 @@ import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
 import Grid from '@mui/material/Grid';
 import LinearProgress from '@mui/material/LinearProgress';
+import IconButton from '@mui/material/IconButton';
 import MenuItem from '@mui/material/MenuItem';
 import Stack from '@mui/material/Stack';
 import Table from '@mui/material/Table';
@@ -20,10 +21,15 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TextField from '@mui/material/TextField';
 import Typography from '@mui/material/Typography';
+import { CaretLeft as CaretLeftIcon } from '@phosphor-icons/react/dist/ssr/CaretLeft';
+import { CaretRight as CaretRightIcon } from '@phosphor-icons/react/dist/ssr/CaretRight';
+import dayjs from 'dayjs';
+
 import { useActiveTheme } from '@/styles/theme/use-active-theme';
 import type { ApexOptions } from 'apexcharts';
 
 import apiClient from '@/lib/api-client';
+import { formatDate, formatDateTime } from '@/lib/format';
 import { exportDailyReport } from '@/lib/pos/export-daily-report';
 import { Chart } from '@/components/core/chart';
 import { inventoryTypeLabels, type AmountRow, type DailyReport } from '@/types/daily-report';
@@ -143,6 +149,10 @@ export function DailyReportView(): React.JSX.Element {
     }
   };
 
+  // The business day rolls over at 06:00, so "today" is still yesterday just after midnight.
+  const today = dayjs().subtract(6, 'hour').format('YYYY-MM-DD');
+  const moveDay = (days: number): void => setDate(dayjs(date).add(days, 'day').format('YYYY-MM-DD'));
+
   const s = report?.summary;
   const hourOptions: ApexOptions = {
     chart: { toolbar: { show: false }, fontFamily: 'inherit', animations: { enabled: false } },
@@ -175,14 +185,22 @@ export function DailyReportView(): React.JSX.Element {
       `}</style>
 
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }} className="no-print">
-        <TextField
-          label="Día"
-          type="date"
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          InputLabelProps={{ shrink: true }}
-          sx={{ width: 180 }}
-        />
+        <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center' }}>
+          <IconButton aria-label="Día anterior" onClick={() => moveDay(-1)} disabled={!date || loading}>
+            <CaretLeftIcon />
+          </IconButton>
+          <TextField
+            label="Día"
+            type="date"
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            slotProps={{ inputLabel: { shrink: true } }}
+            sx={{ width: 180 }}
+          />
+          <IconButton aria-label="Día siguiente" onClick={() => moveDay(1)} disabled={!date || date >= today || loading}>
+            <CaretRightIcon />
+          </IconButton>
+        </Stack>
         <TextField select label="Sucursal" value={storeId} onChange={(e) => setStoreId(e.target.value === '' ? '' : Number(e.target.value))} sx={{ width: 260 }}>
           <MenuItem value="">Todas las sucursales</MenuItem>
           {stores.map((st) => (
@@ -210,13 +228,16 @@ export function DailyReportView(): React.JSX.Element {
       {report && s ? (
         <Stack spacing={3} id="daily-report-printable" sx={{ opacity: loading ? 0.6 : 1 }}>
           <Box>
-            <Typography variant="h5">
-              Reporte del día {report.date} · {report.storeName}
+            <Typography variant="h6" component="h2">
+              {/* On screen the page header already says it; the printout needs its own title. */}
+              <Box component="span" sx={{ display: 'none', displayPrint: 'inline' }}>
+                Reporte del día ·{' '}
+              </Box>
+              {formatDate(report.date)} · {report.storeName}
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Del {new Date(report.fromLocal).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })} al{' '}
-              {new Date(report.toLocal).toLocaleString('es-MX', { dateStyle: 'short', timeStyle: 'short' })} · Las cajas cuentan
-              para el día en que se abrieron
+              Del {formatDateTime(report.fromLocal)} al {formatDateTime(report.toLocal)} · Las cajas cuentan para el día en que
+              se abrieron
             </Typography>
           </Box>
 

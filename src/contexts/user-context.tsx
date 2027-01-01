@@ -39,7 +39,7 @@ export function UserProvider({ children }: UserProviderProps): React.JSX.Element
       setState((prev) => ({ ...prev, user: data ?? null, error: null, isLoading: false }));
     } catch (error) {
       logger.error(error);
-      setState((prev) => ({ ...prev, user: null, error: 'Something went wrong', isLoading: false }));
+      setState((prev) => ({ ...prev, user: null, error: 'Algo salió mal. Vuelve a cargar la página.', isLoading: false }));
     }
   }, []);
 

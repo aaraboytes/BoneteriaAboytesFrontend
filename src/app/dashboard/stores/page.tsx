@@ -6,17 +6,19 @@ import {
   Box,
   Button,
   Card,
-  CardActions,
   CardContent,
   Chip,
   CircularProgress,
-  Container,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Grid,
   IconButton,
+  ListItemIcon,
+  ListItemText,
+  Menu,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -31,8 +33,12 @@ import {
   Phone as PhoneIcon,
   Package as PackageIcon,
   MapTrifold as MapIcon,
+  DotsThreeVertical as MoreIcon,
 } from '@phosphor-icons/react';
 import apiClient from '@/lib/api-client';
+import { ConfirmDialog } from '@/components/core/confirm-dialog';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
+import { PageHeader } from '@/components/core/page-header';
 
 export interface StoreItem {
   id: number;
@@ -57,6 +63,12 @@ export default function StoresPage(): React.JSX.Element {
   const [address, setAddress] = React.useState('');
   const [phone, setPhone] = React.useState('');
   const [saving, setSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState<string | null>(null);
+  const [menu, setMenu] = React.useState<{ anchor: HTMLElement; store: StoreItem } | null>(null);
+  const [confirm, setConfirm] = React.useState<{ action: 'map' | 'store'; store: StoreItem } | null>(null);
+  const [confirming, setConfirming] = React.useState(false);
+  const [confirmError, setConfirmError] = React.useState<string | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
 
   const fetchStores = async () => {
     setLoading(true);
@@ -77,6 +89,7 @@ export default function StoresPage(): React.JSX.Element {
   }, []);
 
   const handleOpenCreate = () => {
+    setSaveError(null);
     setEditingStore(null);
     setName('');
     setCode('');
@@ -86,6 +99,7 @@ export default function StoresPage(): React.JSX.Element {
   };
 
   const handleOpenEdit = (store: StoreItem) => {
+    setSaveError(null);
     setEditingStore(store);
     setName(store.name);
     setCode(store.code);
@@ -97,6 +111,7 @@ export default function StoresPage(): React.JSX.Element {
   const handleSaveStore = async () => {
     if (!name.trim()) return;
     setSaving(true);
+    setSaveError(null);
     try {
       if (editingStore) {
         await apiClient.put(`/Stores/${editingStore.id}`, { name, code, address, phone });
@@ -104,22 +119,13 @@ export default function StoresPage(): React.JSX.Element {
         await apiClient.post('/Stores', { name, code, address, phone });
       }
       setOpenDialog(false);
+      setNotice(editingStore ? 'Sucursal actualizada.' : 'Sucursal creada.');
       fetchStores();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to save store', err);
-      alert('Ocurrió un error al guardar la sucursal.');
+      setSaveError(err?.response?.data?.message || 'No se pudo guardar la sucursal.');
     } finally {
       setSaving(false);
-    }
-  };
-
-  const handleDeleteStore = async (store: StoreItem) => {
-    if (!window.confirm(`¿Estás seguro de eliminar / desactivar la sucursal "${store.name}"?`)) return;
-    try {
-      await apiClient.delete(`/Stores/${store.id}`);
-      fetchStores();
-    } catch (err) {
-      console.error('Failed to delete store', err);
     }
   };
 
@@ -127,51 +133,53 @@ export default function StoresPage(): React.JSX.Element {
     window.open(`/dashboard/stores/${storeId}/map`, '_blank');
   };
 
-  const handleDeleteMap = async (store: StoreItem) => {
-    if (!window.confirm(`¿Estás seguro de eliminar el mapa de la sucursal "${store.name}"?`)) return;
+  const askConfirm = (action: 'map' | 'store', store: StoreItem) => {
+    setMenu(null);
+    setConfirmError(null);
+    setConfirm({ action, store });
+  };
+
+  const handleConfirm = async () => {
+    if (!confirm) return;
+    const { action, store } = confirm;
+    setConfirming(true);
+    setConfirmError(null);
     try {
-      await apiClient.put(`/Stores/${store.id}`, {
-        name: store.name,
-        code: store.code,
-        address: store.address,
-        phone: store.phone,
-        mapData: '',
-      });
+      if (action === 'store') {
+        await apiClient.delete(`/Stores/${store.id}`);
+      } else {
+        await apiClient.put(`/Stores/${store.id}`, {
+          name: store.name,
+          code: store.code,
+          address: store.address,
+          phone: store.phone,
+          mapData: '',
+        });
+      }
+      setConfirm(null);
+      setNotice(action === 'store' ? 'Sucursal eliminada.' : 'Mapa borrado.');
       fetchStores();
-    } catch (err) {
-      console.error('Failed to delete store map', err);
-      alert('Error al eliminar el mapa.');
+    } catch (err: any) {
+      console.error('Failed to delete', err);
+      setConfirmError(
+        err?.response?.data?.message || (action === 'store' ? 'No se pudo eliminar la sucursal.' : 'No se pudo borrar el mapa.')
+      );
+    } finally {
+      setConfirming(false);
     }
   };
 
   return (
-    <Box component="main" sx={{ flexGrow: 1, py: { xs: 2, sm: 4 }, px: { xs: 1.5, sm: 3, md: 4 } }}>
-      <Container maxWidth="xl">
-        <Stack spacing={3}>
-          <Stack
-            direction={{ xs: 'column', sm: 'row' }}
-            spacing={{ xs: 1.5, sm: 3 }}
-            justifyContent="space-between"
-            alignItems={{ xs: 'stretch', sm: 'center' }}
-          >
-            <Stack spacing={0.5}>
-              <Typography variant="h4" fontWeight={800} sx={{ fontSize: { xs: '1.5rem', sm: '2.125rem' } }}>
-                Gestión De Sucursales & Tiendas
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Administra cada tienda con su inventario totalmente independiente y autónomo.
-              </Typography>
-            </Stack>
-
-            <Button
-              variant="contained"
-              startIcon={<PlusIcon />}
-              onClick={handleOpenCreate}
-              sx={{ borderRadius: 2, width: { xs: '100%', sm: 'auto' } }}
-            >
-              Nueva Sucursal / Tienda
-            </Button>
-          </Stack>
+    <Stack spacing={3}>
+      <PageHeader
+        actions={
+          <Button startIcon={<PlusIcon />} onClick={handleOpenCreate} variant="contained">
+            Nueva sucursal
+          </Button>
+        }
+        description="Cada tienda lleva su propio inventario."
+        title="Sucursales"
+      />
 
           {error && (
             <Alert severity="warning" onClose={() => setError(null)}>
@@ -215,9 +223,16 @@ export default function StoresPage(): React.JSX.Element {
                           >
                             <StoreIcon size={28} />
                           </Box>
-                          <Typography variant="caption" fontWeight={700} color="primary" sx={{ bgcolor: 'primary.alpha12', px: 1.5, py: 0.5, borderRadius: 1.5 }}>
-                            {store.code || `SUC-${store.id}`}
-                          </Typography>
+                          <Stack direction="row" spacing={0.5} alignItems="center">
+                            <Chip label={store.code || `SUC-${store.id}`} size="small" variant="outlined" />
+                            <IconButton
+                              aria-haspopup="menu"
+                              aria-label={`Acciones de ${store.name}`}
+                              onClick={(event) => setMenu({ anchor: event.currentTarget, store })}
+                            >
+                              <MoreIcon size={22} weight="bold" />
+                            </IconButton>
+                          </Stack>
                         </Stack>
 
                         <Box pt={1}>
@@ -263,31 +278,24 @@ export default function StoresPage(): React.JSX.Element {
                                   sx={{ fontWeight: 600, borderRadius: 1.5 }}
                                 />
                               </Stack>
-                              <Stack direction="row" spacing={1}>
-                                <Button
-                                  variant="outlined"
-                                  size="small"
-                                  startIcon={<MapIcon size={18} />}
-                                  onClick={() => handleOpenMap(store.id)}
-                                  fullWidth
-                                  sx={{ borderRadius: 2 }}
-                                >
-                                  Ver / Editar Mapa
-                                </Button>
-                                <IconButton
-                                  size="small"
-                                  color="error"
-                                  title="Eliminar Mapa"
-                                  onClick={() => handleDeleteMap(store)}
-                                >
-                                  <TrashIcon size={18} />
-                                </IconButton>
-                              </Stack>
+                              <Button
+                                variant="outlined"
+                                size="small"
+                                startIcon={<MapIcon size={18} />}
+                                onClick={() => handleOpenMap(store.id)}
+                                fullWidth
+                              >
+                                Abrir mapa
+                              </Button>
                             </Stack>
                           ) : (
                             <Stack spacing={1.5} alignItems="flex-start">
                               <Typography variant="caption" color="text.secondary" fontWeight={500}>
-                                Sin mapa asignado (vacío)
+                                Sin mapa
+                              </Typography>
+                              {/* The map is read only on small screens, so it cannot be created there. */}
+                              <Typography variant="caption" color="text.secondary" sx={{ display: { md: 'none' } }}>
+                                Se crea desde una computadora.
                               </Typography>
                               <Button
                                 variant="contained"
@@ -295,7 +303,7 @@ export default function StoresPage(): React.JSX.Element {
                                 size="small"
                                 startIcon={<MapIcon size={18} />}
                                 onClick={() => handleOpenMap(store.id)}
-                                sx={{ borderRadius: 2 }}
+                                sx={{ display: { xs: 'none', md: 'inline-flex' } }}
                               >
                                 Crear mapa
                               </Button>
@@ -304,29 +312,18 @@ export default function StoresPage(): React.JSX.Element {
                         </Box>
                       </Stack>
                     </CardContent>
-
-                    <CardActions sx={{ px: 3, pb: 2.5, pt: 0, justifyContent: 'flex-end' }}>
-                      <IconButton size="small" color="primary" onClick={() => handleOpenEdit(store)}>
-                        <EditIcon size={20} />
-                      </IconButton>
-                      {stores.length > 1 && (
-                        <IconButton size="small" color="error" onClick={() => handleDeleteStore(store)}>
-                          <TrashIcon size={20} />
-                        </IconButton>
-                      )}
-                    </CardActions>
                   </Card>
                 </Grid>
               ))}
             </Grid>
           )}
-        </Stack>
 
         {/* Create / Edit Dialog */}
         <Dialog open={openDialog} onClose={() => setOpenDialog(false)} maxWidth="xs" fullWidth>
-          <DialogTitle>{editingStore ? 'Editar Sucursal' : 'Nueva Sucursal / Tienda'}</DialogTitle>
+          <DialogTitle>{editingStore ? 'Editar sucursal' : 'Nueva sucursal'}</DialogTitle>
           <DialogContent dividers>
             <Stack spacing={2} pt={1}>
+              {saveError ? <Alert severity="error">{saveError}</Alert> : null}
               <TextField
                 label="Nombre de la Tienda / Sucursal"
                 fullWidth
@@ -367,7 +364,54 @@ export default function StoresPage(): React.JSX.Element {
             </Button>
           </DialogActions>
         </Dialog>
-      </Container>
-    </Box>
+
+      <Menu anchorEl={menu?.anchor} onClose={() => setMenu(null)} open={Boolean(menu)}>
+        <MenuItem
+          onClick={() => {
+            const store = menu!.store;
+            setMenu(null);
+            handleOpenEdit(store);
+          }}
+        >
+          <ListItemIcon>
+            <EditIcon size={20} />
+          </ListItemIcon>
+          <ListItemText>Editar sucursal</ListItemText>
+        </MenuItem>
+        {menu?.store.mapData ? (
+          <MenuItem onClick={() => askConfirm('map', menu.store)}>
+            <ListItemIcon>
+              <MapIcon size={20} />
+            </ListItemIcon>
+            <ListItemText>Borrar mapa</ListItemText>
+          </MenuItem>
+        ) : null}
+        {stores.length > 1 ? (
+          <MenuItem onClick={() => askConfirm('store', menu!.store)} sx={{ color: 'error.main' }}>
+            <ListItemIcon sx={{ color: 'inherit' }}>
+              <TrashIcon size={20} />
+            </ListItemIcon>
+            <ListItemText>Eliminar sucursal</ListItemText>
+          </MenuItem>
+        ) : null}
+      </Menu>
+
+      <ConfirmDialog
+        busy={confirming}
+        confirmLabel={confirm?.action === 'map' ? 'Borrar mapa' : 'Eliminar sucursal'}
+        destructive
+        error={confirmError}
+        onClose={() => setConfirm(null)}
+        onConfirm={handleConfirm}
+        open={Boolean(confirm)}
+        title={confirm?.action === 'map' ? 'Borrar mapa' : 'Eliminar sucursal'}
+      >
+        {confirm?.action === 'map'
+          ? `Se borrará el mapa de "${confirm.store.name}". No se puede deshacer.`
+          : `La sucursal "${confirm?.store.name}" dejará de aparecer. Sus ventas e inventario se conservan.`}
+      </ConfirmDialog>
+
+      <NoticeSnackbar message={notice} onClose={() => setNotice(null)} />
+    </Stack>
   );
 }

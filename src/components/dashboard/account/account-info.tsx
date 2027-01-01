@@ -29,7 +29,7 @@ export function AccountInfo(): React.JSX.Element {
           <Stack spacing={1} sx={{ textAlign: 'center' }}>
             <Typography variant="h5">{user.fullName}</Typography>
             <Typography color="text.secondary" variant="body2">
-              {user.role}
+              {user.role || 'Sin rol'}
             </Typography>
           </Stack>
         </Stack>

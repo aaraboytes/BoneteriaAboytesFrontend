@@ -13,6 +13,12 @@ import Button from '@mui/material/Button';
 import Divider from '@mui/material/Divider';
 import Alert from '@mui/material/Alert';
 import Snackbar from '@mui/material/Snackbar';
+import CircularProgress from '@mui/material/CircularProgress';
+import Paper from '@mui/material/Paper';
+
+import { ConfirmDialog } from '@/components/core/confirm-dialog';
+import { PageHeader } from '@/components/core/page-header';
+import { useUser } from '@/hooks/use-user';
 import apiClient from '@/lib/api-client';
 import { getSelectedCashRegisterId, getStoredCashier, setSelectedCashRegisterId, storeCashier } from '@/lib/pos/cash-register-storage';
 
@@ -20,14 +26,19 @@ import { findVariantByBarcode, ProductSearchField, type VariantOption } from './
 import { CartTable, type CartLine } from './cart-table';
 import { MercadoPagoDialog } from './mercado-pago-dialog';
 import { MercadoPagoRefundDialog } from './mercado-pago-refund-dialog';
-import { PaymentMethodsPanel, type PaymentMethodOption, type PaymentLine } from './payment-methods-panel';
+import { isCash, PaymentMethodsPanel, type PaymentMethodOption, type PaymentLine } from './payment-methods-panel';
 import { SaleReceiptDialog, type CompletedSale } from './sale-receipt-dialog';
 import { CashOpeningDialog } from './cash-opening-dialog';
 import { CashMovementDialog } from './cash-movement-dialog';
 import { CashClosingDialog } from './cash-closing-dialog';
+import { CashSafeDialog } from './cash-safe-dialog';
 import { DevAdjustmentDialog } from './dev-adjustment-dialog';
 import { CashierSwitchDialog, type CashierTicket } from './cashier-switch-dialog';
 import { CustomerPicker, type CustomerOption } from './customer-picker';
+import { PendingSaleDialog, UnsoldCharges } from './cart-notices';
+import { discardRegisterCarts } from './cart-storage';
+import { useSavedCart, type RestoredCart, type SaleAttempt } from './use-saved-cart';
+import { Kbd } from './kbd';
 
 interface CashRegisterOption {
   id: number;
@@ -42,6 +53,8 @@ interface CashStatus {
   session: { id: number; openedAt: string; openedBy: string | null; openingAmount: number } | null;
   cashInDrawer: number | null;
   devAdjustEnabled?: boolean;
+  // Which drawer this status belongs to (the answer may arrive after switching).
+  registerId: number;
 }
 
 // Server-side pricing of the cart (POST /Sales/preview): the same numbers the sale will charge.
@@ -97,7 +110,20 @@ export function PosSalesWorkspace(): React.JSX.Element {
   const [closingDialogOpen, setClosingDialogOpen] = React.useState(false);
   const [openingDialogOpen, setOpeningDialogOpen] = React.useState(false);
   const [devAdjustOpen, setDevAdjustOpen] = React.useState(false);
+  const [safeOpen, setSafeOpen] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
+
+  const { user } = useUser();
+  const [warning, setWarning] = React.useState<string | null>(null);
+  // What the cashier is being asked to confirm.
+  const [confirm, setConfirm] = React.useState<{ type: 'clear' } | { type: 'register'; id: number } | { type: 'release'; payment: PaymentLine } | null>(null);
+  const [couponOpen, setCouponOpen] = React.useState(false);
+  const [customerOpen, setCustomerOpen] = React.useState(false);
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const unloadSavedRef = React.useRef<() => void>(() => {});
+  const registerIdRef = React.useRef<number | ''>('');
+  registerIdRef.current = registerId;
 
   const handleSuccessMessage = (message: string): void => {
     setToast(message);
@@ -137,7 +163,14 @@ export function PosSalesWorkspace(): React.JSX.Element {
     setCashStatusLoading(true);
     try {
       const res = await apiClient.get<CashStatus>('/CashSessions/current', { params: { cashRegisterId: registerId } });
-      setCashStatus(res.data);
+      if (registerIdRef.current !== registerId) return;
+      setCashStatus({ ...res.data, registerId });
+      // Closing the drawer (here or elsewhere) empties its carts.
+      if (!res.data.hasOpenSession || res.data.requiresPriorClosing) {
+        discardRegisterCarts(registerId);
+        unloadSavedRef.current();
+        resetForm();
+      }
       // Prompt for an opening automatically the first time this drawer is found to need one
       // (page load, or switching to it); the user can dismiss it and reopen later via the
       // blocking panel's button, but they still can't transact until it's actually done.
@@ -190,6 +223,34 @@ export function PosSalesWorkspace(): React.JSX.Element {
   const amountDue = preview?.total ?? subtotal;
   const totalReceived = payments.reduce((sum, p) => sum + (p.paymentMethodId !== '' ? parseFloat(p.receivedAmount) || 0 : 0), 0);
 
+  // Only the status of the drawer on screen counts.
+  const status = cashStatus?.registerId === registerId ? cashStatus : null;
+  const canTransact = status?.hasOpenSession ?? false;
+
+  const handleRestore = (restored: RestoredCart): void => {
+    setCart(restored.lines);
+    setCouponCode(restored.coupon);
+    setAppliedCoupon(restored.coupon);
+    setCustomer(restored.customer);
+    setPayments(restored.charges);
+  };
+
+  const saved = useSavedCart({
+    userId: user?.id,
+    registerId,
+    storeId,
+    sessionId: status?.hasOpenSession && !status.requiresPriorClosing ? status.session?.id : undefined,
+    lines: cart,
+    coupon: appliedCoupon,
+    customer,
+    payments,
+    onRestore: handleRestore,
+    onReset: () => resetForm(),
+    onNotice: setWarning,
+  });
+  unloadSavedRef.current = saved.unload;
+  const mpCharges = payments.filter((p) => p.mercadoPagoOrderId);
+
   const handleAddToCart = (option: VariantOption): void => {
     setCart((prev) => {
       const existing = prev.find((line) => line.productVariantId === option.productVariantId);
@@ -234,7 +295,7 @@ export function PosSalesWorkspace(): React.JSX.Element {
   };
   const scanHandlerRef = React.useRef(handleScan);
   scanHandlerRef.current = handleScan;
-  scanContext.current = { storeId, canTransact: cashStatus?.hasOpenSession ?? false };
+  scanContext.current = { storeId, canTransact: canTransact && saved.ready && !safeOpen };
 
   React.useEffect(() => {
     const MAX_GAP_MS = 100; // keys further apart than this are a person typing, not a scanner
@@ -301,6 +362,8 @@ export function PosSalesWorkspace(): React.JSX.Element {
         : null;
 
   const resetForm = (): void => {
+    setCouponOpen(false);
+    setCustomerOpen(false);
     setCart([]);
     setCouponCode('');
     setAppliedCoupon('');
@@ -319,7 +382,46 @@ export function PosSalesWorkspace(): React.JSX.Element {
     if (registerId) storeCashier(registerId, next);
   };
 
+  const handleClearCart = (): void => {
+    if (mpCharges.length > 0) {
+      setWarning('Hay un cobro de Mercado Pago sin venta: completa la venta o reembólsalo antes de vaciar el carrito.');
+      return;
+    }
+    setConfirm({ type: 'clear' });
+  };
+
+  const changeRegister = (id: number): void => {
+    saved.unload();
+    resetForm();
+    setError(null);
+    setRegisterId(id);
+    setSelectedCashRegisterId(id);
+  };
+
+  const handleRegisterSelected = (id: number): void => {
+    if (id === registerId) return;
+    if (mpCharges.length > 0) {
+      setWarning('Hay un cobro de Mercado Pago sin venta: completa la venta o reembólsalo antes de cambiar de caja.');
+    } else if (cart.length > 0) {
+      setConfirm({ type: 'register', id });
+    } else {
+      changeRegister(id);
+    }
+  };
+
+  const handleConfirm = (): void => {
+    if (confirm?.type === 'clear') resetForm();
+    if (confirm?.type === 'register') changeRegister(confirm.id);
+    if (confirm?.type === 'release') {
+      const { payment } = confirm;
+      saved.keepAsUnsold(payment.mercadoPagoOrderId ?? '', payment.receivedAmount);
+      setPayments((prev) => prev.filter((p) => p.key !== payment.key));
+    }
+    setConfirm(null);
+  };
+
   const handleCharge = (): void => {
+    if (!saved.ready) return;
     if (!registerId) {
       setError('Seleccione una caja.');
       return;
@@ -358,6 +460,13 @@ export function PosSalesWorkspace(): React.JSX.Element {
 
   const handleSubmit = async (cashier: CashierTicket): Promise<void> => {
     setError(null);
+    // Marked as "being charged" before sending, so a reload can't offer it for charging again.
+    const attempt: SaleAttempt | null = saved.beginSale(amountDue);
+    if (!attempt) {
+      setError('Este carrito ya se cobró o se está cobrando en otra pestaña. Revisa el Historial.');
+      return;
+    }
+    let answered = false;
     setSubmitting(true);
     try {
       // Each line only asks for the amount received via that method. The amount applied toward
@@ -393,6 +502,8 @@ export function PosSalesWorkspace(): React.JSX.Element {
 
       const res = await apiClient.post<SaleResult>('/Sales', payload, { headers: { 'X-Cashier-Ticket': cashier.ticket } });
       const sale = res.data;
+      answered = true;
+      attempt.succeeded();
 
       // The receipt shows what the server saved: its lines, totals and payments (with change).
       setCompletedSale({
@@ -425,6 +536,16 @@ export function PosSalesWorkspace(): React.JSX.Element {
       fetchCashStatus();
     } catch (err: any) {
       console.error('Failed to create sale', err);
+      if (!answered) {
+        const httpStatus = err?.response?.status;
+        // Only a refusal (4xx) guarantees that nothing was saved.
+        if (httpStatus >= 400 && httpStatus < 500) {
+          attempt.rejected();
+        } else {
+          attempt.unknown();
+          return;
+        }
+      }
       setError(err?.response?.data?.message || 'Error al procesar la venta.');
       const code = err?.response?.data?.code;
       if (code === 'NO_CASH_SESSION' || code === 'STALE_CASH_SESSION') {
@@ -440,8 +561,6 @@ export function PosSalesWorkspace(): React.JSX.Element {
     }
   };
 
-  const canTransact = cashStatus?.hasOpenSession ?? false;
-
   // Why "Cobrar" can't be pressed yet, shown next to the button instead of as an error after the click.
   const missingPayment = Math.max(0, (preview?.total ?? 0) - totalReceived);
   const chargeHint: string | null =
@@ -456,65 +575,104 @@ export function PosSalesWorkspace(): React.JSX.Element {
           : missingPayment > 0.005
             ? `Falta cobrar $${missingPayment.toFixed(2)}.`
             : null;
-  const readyToCharge = chargeHint === null && !submitting && !previewError;
+  const readyToCharge = saved.ready && chargeHint === null && !submitting && !previewError;
+
+  // F2 search, F4 cash, F9 charge. The scanner only types characters and Enter, so they never clash.
+  const shortcutsRef = React.useRef<(event: KeyboardEvent) => void>(() => {});
+  shortcutsRef.current = (event) => {
+    if (!['F2', 'F4', 'F9'].includes(event.key) || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (!canTransact || !saved.ready) return;
+    event.preventDefault();
+    // Not with a dialog or menu open.
+    if (event.repeat || document.querySelector('.MuiModal-root:not(.MuiModal-hidden), [role="dialog"]')) return;
+    if (event.key === 'F2') {
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    } else if (event.key === 'F9') {
+      if (readyToCharge) handleCharge();
+    } else {
+      const cash = paymentMethods.find((m) => m.isActive !== false && isCash(m.name));
+      if (!cash || amountDue <= 0) return;
+      if (!payments.some((p) => p.paymentMethodId === cash.id)) {
+        const remaining = Math.max(0, amountDue - totalReceived);
+        setPayments([...payments, { key: `cash-${Date.now()}`, paymentMethodId: cash.id, receivedAmount: remaining > 0 ? remaining.toFixed(2) : '' }]);
+      }
+      setTimeout(() => {
+        const input = document.querySelector<HTMLInputElement>('[data-cash-amount] input');
+        input?.focus();
+        input?.select();
+      }, 0);
+    }
+  };
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => shortcutsRef.current(event);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const chargeLabel = submitting ? 'Procesando…' : preview ? `Cobrar $${preview.total.toFixed(2)}` : 'Cobrar';
+  const totalLabel = preview ? `$${preview.total.toFixed(2)}` : cart.length ? `$${subtotal.toFixed(2)}` : '$0.00';
 
   return (
-    <Box sx={{ flexGrow: 1 }}>
-      <Stack spacing={2.5}>
-        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} justifyContent="space-between" alignItems={{ md: 'center' }}>
-          <Typography variant="h4" component="h2">
-            Punto de Venta
-          </Typography>
-          <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-            <TextField
-              select
-              size="small"
-              label="Caja"
-              value={registerId}
-              onChange={(e) => {
-                const id = Number(e.target.value);
-                setRegisterId(id);
-                setSelectedCashRegisterId(id);
-                setCart([]);
-              }}
-              sx={{ minWidth: 240 }}
-            >
-              {registers.map((r) => (
-                <MenuItem key={r.id} value={r.id}>
-                  {r.name} · {r.storeName}
-                </MenuItem>
-              ))}
-            </TextField>
-            {canTransact ? (
-              <>
-                <Button variant="outlined" onClick={() => setMovementDialogOpen(true)}>
-                  Entrada / salida de efectivo
-                </Button>
-                <Button variant="outlined" color="warning" onClick={() => setClosingDialogOpen(true)}>
-                  Cerrar caja
-                </Button>
-              </>
-            ) : null}
-          </Stack>
-        </Stack>
-
-        {canTransact && cashStatus?.session ? (
+    <Box sx={{ flexGrow: 1, pb: { xs: canTransact ? 10 : 0, md: 0 } }}>
+      <Stack spacing={{ xs: 1.5, md: 2 }}>
+        <PageHeader
+          title="Punto de Venta"
+          actions={
+            <>
+              <TextField
+                select
+                size="small"
+                label="Caja"
+                value={registers.length ? registerId : ''}
+                disabled={submitting}
+                onChange={(e) => handleRegisterSelected(Number(e.target.value))}
+                sx={{ width: { xs: '100%', sm: 240 } }}
+              >
+                {registers.map((r) => (
+                  <MenuItem key={r.id} value={r.id}>
+                    {r.name} · {r.storeName}
+                  </MenuItem>
+                ))}
+              </TextField>
+              {/* Actions of the selected drawer. The safe keeps its money between shifts: always available. */}
+              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ width: { xs: '100%', sm: 'auto' } }}>
+                {registerId ? (
+                  <Button variant="outlined" size="small" onClick={() => setSafeOpen(true)} sx={{ flex: { xs: '1 0 100%', sm: 'none' }, whiteSpace: 'nowrap' }}>
+                    Caja fuerte
+                  </Button>
+                ) : null}
+                {canTransact ? (
+                  <>
+                    <Button variant="outlined" size="small" onClick={() => setMovementDialogOpen(true)} sx={{ flex: 1, whiteSpace: 'nowrap' }}>
+                      Entrada / salida de efectivo
+                    </Button>
+                    <Button variant="outlined" size="small" color="warning" onClick={() => setClosingDialogOpen(true)} sx={{ whiteSpace: 'nowrap' }}>
+                      Cerrar caja
+                    </Button>
+                  </>
+                ) : null}
+              </Stack>
+            </>
+          }
+        />
+        {canTransact && status?.session ? (
           <Card variant="outlined">
-            <CardContent sx={{ py: '12px !important' }}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 1, sm: 4 }} alignItems={{ sm: 'center' }}>
+            <CardContent sx={{ py: '8px !important' }}>
+              <Stack direction="row" spacing={{ xs: 2, sm: 4 }} alignItems="center" flexWrap="wrap" useFlexGap>
                 <Stack>
                   <Typography variant="caption" color="text.secondary">
                     Caja abierta
                   </Typography>
                   <Typography variant="body2" fontWeight={600}>
-                    desde las {new Date(cashStatus.session.openedAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
-                    {cashStatus.session.openedBy ? ` · ${cashStatus.session.openedBy}` : ''}
+                    desde las {new Date(status.session.openedAt).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
+                    {status.session.openedBy ? ` · ${status.session.openedBy}` : ''}
                   </Typography>
                 </Stack>
-                {cashStatus.cashInDrawer != null ? (
+                {status.cashInDrawer != null ? (
                   <Stack
                     onDoubleClick={() => {
-                      if (cashStatus.devAdjustEnabled) setDevAdjustOpen(true);
+                      if (status.devAdjustEnabled) setDevAdjustOpen(true);
                     }}
                     sx={{ cursor: 'default', userSelect: 'none' }}
                   >
@@ -522,11 +680,11 @@ export function PosSalesWorkspace(): React.JSX.Element {
                       Efectivo en caja
                     </Typography>
                     <Typography variant="body2" fontWeight={600}>
-                      ${cashStatus.cashInDrawer.toFixed(2)}
+                      ${status.cashInDrawer.toFixed(2)}
                     </Typography>
                   </Stack>
                 ) : null}
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: { sm: 'auto' } }}>
+                <Stack direction="row" spacing={1} alignItems="center" sx={{ ml: 'auto' }}>
                   <Stack>
                     <Typography variant="caption" color="text.secondary">
                       Cajero
@@ -544,6 +702,26 @@ export function PosSalesWorkspace(): React.JSX.Element {
           </Card>
         ) : null}
 
+        <UnsoldCharges charges={saved.unsold} onDismiss={saved.dismissUnsold} />
+
+        {saved.restoreError ? (
+          <Alert
+            severity="error"
+            action={
+              <>
+                <Button color="inherit" size="small" onClick={saved.retry}>
+                  Reintentar
+                </Button>
+                <Button color="inherit" size="small" onClick={saved.discardSaved}>
+                  Descartar
+                </Button>
+              </>
+            }
+          >
+            No se pudo recuperar el carrito guardado. Revisa la conexión.
+          </Alert>
+        ) : null}
+
         {error ? (
           <Alert severity="error" onClose={() => setError(null)}>
             {error}
@@ -555,14 +733,14 @@ export function PosSalesWorkspace(): React.JSX.Element {
             <CardContent>
               <Stack spacing={1} alignItems="center" sx={{ py: 6 }}>
                 <Typography variant="h6">
-                  {cashStatus?.requiresPriorClosing ? 'Hay una caja abierta de un día anterior' : 'La caja está cerrada'}
+                  {status?.requiresPriorClosing ? 'Hay una caja abierta de un día anterior' : 'La caja está cerrada'}
                 </Typography>
                 <Typography variant="body2" color="text.secondary" textAlign="center">
-                  {cashStatus?.requiresPriorClosing
+                  {status?.requiresPriorClosing
                     ? 'Cierra la caja pendiente para poder registrar ventas hoy.'
                     : 'Abre la caja con el efectivo inicial para empezar a vender.'}
                 </Typography>
-                {!cashStatus?.requiresPriorClosing && !openingDialogOpen ? (
+                {!status?.requiresPriorClosing && !openingDialogOpen ? (
                   <Button variant="contained" size="large" onClick={() => setOpeningDialogOpen(true)} sx={{ mt: 1 }}>
                     Abrir caja
                   </Button>
@@ -573,47 +751,78 @@ export function PosSalesWorkspace(): React.JSX.Element {
         ) : null}
 
         {canTransact ? (
-          <Grid container spacing={3} alignItems="flex-start">
+          <Grid container spacing={{ xs: 1.5, md: 3 }} alignItems="flex-start">
             <Grid size={{ xs: 12, md: 7, lg: 8 }}>
               <Card>
                 <CardContent>
                   <Stack spacing={2}>
-                    <ProductSearchField storeId={storeId} onSelect={handleAddToCart} />
+                    <ProductSearchField storeId={storeId} onSelect={handleAddToCart} disabled={!saved.ready} inputRef={searchRef} />
                     <Divider />
-                    <CartTable lines={cart} onUpdateLine={handleUpdateLine} onRemoveLine={handleRemoveLine} onClear={() => setCart([])} />
+                    {saved.ready ? (
+                      <CartTable lines={cart} onUpdateLine={handleUpdateLine} onRemoveLine={handleRemoveLine} onClear={handleClearCart} />
+                    ) : (
+                      <Stack alignItems="center" sx={{ py: 6 }}>
+                        {saved.restoreError || saved.pending ? null : <CircularProgress aria-label="Recuperando el carrito" />}
+                      </Stack>
+                    )}
                   </Stack>
                 </CardContent>
               </Card>
             </Grid>
 
-            <Grid size={{ xs: 12, md: 5, lg: 4 }} sx={{ position: { md: 'sticky' }, top: { md: 80 } }}>
-              <Card>
-                <CardContent>
-                  <Stack spacing={2}>
-                    <Stack spacing={0.5}>
-                      <Typography variant="overline" color="text.secondary">
-                        Total a cobrar
-                      </Typography>
-                      <Typography variant="h3" component="p" sx={{ fontWeight: 800 }}>
-                        {preview ? `$${preview.total.toFixed(2)}` : cart.length ? `$${subtotal.toFixed(2)}` : '$0.00'}
-                      </Typography>
-                      {preview && (preview.discountTotal > 0 || preview.taxTotal > 0) ? (
-                        <Typography variant="caption" color="text.secondary">
-                          Subtotal ${preview.subtotal.toFixed(2)}
-                          {preview.discountTotal > 0 ? ` · Descuentos -$${preview.discountTotal.toFixed(2)}` : ''}
-                          {preview.taxTotal > 0 ? ` · ${preview.priceIncludesTax ? 'IVA incluido' : 'IVA'} $${preview.taxTotal.toFixed(2)}` : ''}
-                        </Typography>
-                      ) : null}
-                    </Stack>
+            <Grid ref={panelRef} size={{ xs: 12, md: 5, lg: 4 }} sx={{ position: { md: 'sticky' }, top: { md: 72 }, scrollMarginTop: 72 }}>
+              {/* Visible overflow lets the footer stick to the bottom of the window. */}
+              <Card sx={{ overflow: 'visible' }}>
+                <Box sx={{ px: 2, pt: 1.5 }}>
+                  <Typography variant="overline" color="text.secondary">
+                    Total a cobrar
+                  </Typography>
+                  <Typography variant="h3" component="p" sx={{ fontWeight: 800, fontSize: '2.25rem' }}>
+                    {totalLabel}
+                  </Typography>
+                  {preview && (preview.discountTotal > 0 || preview.taxTotal > 0) ? (
+                    <Typography variant="caption" color="text.secondary">
+                      Subtotal ${preview.subtotal.toFixed(2)}
+                      {preview.discountTotal > 0 ? ` · Descuentos -$${preview.discountTotal.toFixed(2)}` : ''}
+                      {preview.taxTotal > 0 ? ` · ${preview.priceIncludesTax ? 'IVA incluido' : 'IVA'} $${preview.taxTotal.toFixed(2)}` : ''}
+                    </Typography>
+                  ) : null}
+                </Box>
 
-                    {previewError ? <Alert severity="error">{previewError}</Alert> : null}
+                <Stack spacing={1.5} sx={{ p: 2, pt: 1.5, maxHeight: { md: 'calc(100dvh - 300px)' }, overflowY: { md: 'auto' } }}>
+                  {previewError ? <Alert severity="error">{previewError}</Alert> : null}
 
+                  <PaymentMethodsPanel methods={paymentMethods} payments={payments} onChange={setPayments} amountDue={amountDue} onMercadoPago={(methodId, amount) => setMpCharge({ methodId, amount })} onRefundMercadoPago={setMpRefund} onReleaseMercadoPago={(payment) => setConfirm({ type: 'release', payment })} />
+
+                  <Divider />
+
+                  <Stack direction="row" spacing={1}>
+                    {couponOpen || couponCode ? null : (
+                      <Button size="small" onClick={() => setCouponOpen(true)}>
+                        Agregar cupón
+                      </Button>
+                    )}
+                    {customerOpen || customer ? null : (
+                      <Button size="small" onClick={() => setCustomerOpen(true)}>
+                        Agregar cliente
+                      </Button>
+                    )}
+                  </Stack>
+                  {couponOpen || couponCode ? (
                     <Stack direction="row" spacing={1}>
                       <TextField
                         label="Cupón de descuento"
                         size="small"
+                        autoFocus={couponOpen}
                         value={couponCode}
-                        onChange={(e) => setCouponCode(e.target.value)}
+                        onChange={(e) => {
+                          setCouponCode(e.target.value);
+                          // Erasing the code removes the coupon (and keeps the field open).
+                          if (!e.target.value) {
+                            setAppliedCoupon('');
+                            setCouponOpen(true);
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') handleValidateCoupon();
                         }}
@@ -623,35 +832,101 @@ export function PosSalesWorkspace(): React.JSX.Element {
                         Aplicar
                       </Button>
                     </Stack>
-                    {couponMessage ? <Alert severity={couponMessage.severity}>{couponMessage.text}</Alert> : null}
+                  ) : null}
+                  {couponMessage ? <Alert severity={couponMessage.severity}>{couponMessage.text}</Alert> : null}
+                  {customerOpen || customer ? <CustomerPicker value={customer} onChange={setCustomer} autoFocus={customerOpen} /> : null}
+                </Stack>
 
-                    <CustomerPicker value={customer} onChange={setCustomer} />
-
-                    <Divider />
-
-                    <PaymentMethodsPanel methods={paymentMethods} payments={payments} onChange={setPayments} amountDue={amountDue} onMercadoPago={(methodId, amount) => setMpCharge({ methodId, amount })} onRefundMercadoPago={setMpRefund} />
-
-                    <Stack spacing={0.75}>
-                      <Button variant="contained" size="large" onClick={handleCharge} disabled={!readyToCharge} sx={{ minHeight: 56, fontSize: '1.0625rem' }}>
-                        {submitting ? 'Procesando…' : preview ? `Cobrar $${preview.total.toFixed(2)}` : 'Cobrar'}
-                      </Button>
-                      {chargeHint ? (
-                        <Typography variant="caption" color="text.secondary" textAlign="center" role="status">
-                          {chargeHint}
-                        </Typography>
-                      ) : null}
-                    </Stack>
-                  </Stack>
-                </CardContent>
+                <Stack
+                  spacing={0.5}
+                  sx={{
+                    position: { md: 'sticky' },
+                    bottom: 0,
+                    zIndex: 1,
+                    px: 2,
+                    py: 1.5,
+                    bgcolor: 'background.paper',
+                    borderTop: '1px solid var(--mui-palette-divider)',
+                    borderRadius: 'inherit',
+                  }}
+                >
+                  <Button variant="contained" size="large" onClick={handleCharge} disabled={!readyToCharge} sx={{ display: { xs: 'none', md: 'inline-flex' }, minHeight: 52, fontSize: '1.0625rem' }}>
+                    {chargeLabel}
+                    <Kbd>F9</Kbd>
+                  </Button>
+                  {chargeHint ? (
+                    <Typography variant="caption" color="text.secondary" textAlign="center" role="status">
+                      {chargeHint}
+                    </Typography>
+                  ) : null}
+                </Stack>
               </Card>
             </Grid>
           </Grid>
         ) : null}
       </Stack>
 
+      {/* Phones: total and charge always at hand. */}
+      {canTransact ? (
+        <Paper
+          elevation={8}
+          square
+          sx={{
+            display: { xs: 'flex', md: 'none' },
+            position: 'fixed',
+            left: 0,
+            right: 0,
+            bottom: 0,
+            zIndex: 'appBar',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 2,
+            px: 2,
+            py: 1,
+          }}
+        >
+          <Box>
+            <Typography variant="caption" color="text.secondary">
+              Total
+            </Typography>
+            <Typography variant="h6" component="p" sx={{ fontWeight: 800 }}>
+              {totalLabel}
+            </Typography>
+          </Box>
+          {readyToCharge || submitting || cart.length === 0 ? (
+            <Button variant="contained" size="large" onClick={handleCharge} disabled={!readyToCharge} sx={{ minWidth: 160, minHeight: 48 }}>
+              {submitting ? 'Procesando…' : 'Cobrar'}
+            </Button>
+          ) : (
+            <Button variant="outlined" size="large" onClick={() => panelRef.current?.scrollIntoView({ behavior: 'smooth' })} sx={{ minWidth: 160, minHeight: 48 }}>
+              Pagar
+            </Button>
+          )}
+        </Paper>
+      ) : null}
+
+      <PendingSaleDialog pending={saved.pending} onDiscard={saved.discardPending} onRecover={saved.recoverPending} />
+
+      <ConfirmDialog
+        open={confirm !== null}
+        title={confirm?.type === 'clear' ? '¿Vaciar el carrito?' : confirm?.type === 'register' ? '¿Cambiar de caja?' : '¿Quitar el cobro sin reembolsar?'}
+        confirmLabel={confirm?.type === 'clear' ? 'Vaciar carrito' : confirm?.type === 'register' ? 'Cambiar de caja' : 'Quitar sin reembolsar'}
+        destructive={confirm?.type !== 'register'}
+        onClose={() => setConfirm(null)}
+        onConfirm={handleConfirm}
+      >
+        {confirm?.type === 'clear'
+          ? 'Se quitarán todos los productos, el cupón, el cliente y los pagos capturados.'
+          : confirm?.type === 'register'
+            ? `El carrito se queda guardado en ${registerLabel} y se muestra el de la otra caja.`
+            : confirm?.type === 'release'
+              ? `El dinero NO se devuelve. Anota la orden ${confirm.payment.mercadoPagoOrderId} por $${confirm.payment.receivedAmount} y avisa a un administrador. Quedará un aviso en la pantalla.`
+              : null}
+      </ConfirmDialog>
+
       {registerId && cashStatus && !cashStatus.hasOpenSession && !cashStatus.requiresPriorClosing ? (
         <CashOpeningDialog
-          open={openingDialogOpen}
+          open={openingDialogOpen && !safeOpen}
           cashRegisterId={registerId}
           registerLabel={registerLabel}
           onOpened={fetchCashStatus}
@@ -661,8 +936,9 @@ export function PosSalesWorkspace(): React.JSX.Element {
 
       {registerId && cashStatus?.requiresPriorClosing && cashStatus.session ? (
         <CashClosingDialog
-          open
+          open={!safeOpen}
           forced
+          onOpenSafe={() => setSafeOpen(true)}
           sessionId={cashStatus.session.id}
           registerLabel={registerLabel}
           onClose={() => {}}
@@ -713,6 +989,18 @@ export function PosSalesWorkspace(): React.JSX.Element {
         />
       ) : null}
 
+      {safeOpen && registerId ? (
+        <CashSafeDialog
+          key={`${registerId}-${user?.id}-${cashier?.employeeId}`}
+          cashRegisterId={registerId}
+          registerLabel={registerLabel}
+          drawer={status?.requiresPriorClosing ? 'pending' : canTransact ? 'open' : 'closed'}
+          cashInDrawer={status?.cashInDrawer ?? null}
+          onDrawerChanged={fetchCashStatus}
+          onClose={() => setSafeOpen(false)}
+        />
+      ) : null}
+
       {registerId ? (
         <CashierSwitchDialog
           open={cashierDialog !== null}
@@ -754,9 +1042,15 @@ export function PosSalesWorkspace(): React.JSX.Element {
         autoHideDuration={5000}
         onClose={() => setToast(null)}
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+        sx={{ bottom: { xs: 80, md: 24 } }}
       >
         <Alert onClose={() => setToast(null)} severity="success" variant="filled" sx={{ width: '100%' }}>
           {toast}
+        </Alert>
+      </Snackbar>
+      <Snackbar open={warning !== null} autoHideDuration={10000} onClose={(_, reason) => reason !== 'clickaway' && setWarning(null)} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
+        <Alert onClose={() => setWarning(null)} severity="warning" variant="filled" sx={{ width: '100%' }}>
+          {warning}
         </Alert>
       </Snackbar>
     </Box>

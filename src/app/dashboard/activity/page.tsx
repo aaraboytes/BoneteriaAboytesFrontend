@@ -1,29 +1,21 @@
-'use client';
-
 import * as React from 'react';
-import Box from '@mui/material/Box';
+import type { Metadata } from 'next';
 import Stack from '@mui/material/Stack';
-import Typography from '@mui/material/Typography';
-import Container from '@mui/material/Container';
+
+import { config } from '@/config';
+import { PageHeader } from '@/components/core/page-header';
 import { ActivityTable } from '@/components/dashboard/activity/activity-table';
 
-export default function ActivityPage(): React.JSX.Element {
-  return (
-    <Box component="main" sx={{ flexGrow: 1, py: 4, px: { xs: 2, sm: 3 } }}>
-      <Container maxWidth="xl">
-        <Stack spacing={3}>
-          <Box>
-            <Typography variant="h4" sx={{ fontWeight: 700 }}>
-              Historial de Actividad
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              Registro cronológico de eventos en el sistema. Haz clic en cualquier evento para ver sus detalles.
-            </Typography>
-          </Box>
+export const metadata = { title: `Actividad | Dashboard | ${config.site.name}` } satisfies Metadata;
 
-          <ActivityTable />
-        </Stack>
-      </Container>
-    </Box>
+export default function Page(): React.JSX.Element {
+  return (
+    <Stack spacing={3}>
+      <PageHeader
+        title="Historial de Actividad"
+        description="Registro cronológico de eventos en el sistema. Haz clic en cualquier evento para ver sus detalles."
+      />
+      <ActivityTable />
+    </Stack>
   );
 }

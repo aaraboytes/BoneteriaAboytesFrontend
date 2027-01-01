@@ -19,7 +19,9 @@ import { Plus as PlusIcon } from '@phosphor-icons/react/dist/ssr/Plus';
 
 import { paths } from '@/paths';
 import apiClient from '@/lib/api-client';
+import { formatDateTime, formatMoney as money } from '@/lib/format';
 import { getSelectedCashRegisterId } from '@/lib/pos/cash-register-storage';
+import { PageHeader } from '@/components/core/page-header';
 
 interface SaleItem {
   id: string;
@@ -57,13 +59,22 @@ interface ReturnResult {
   items: Array<{ saleItemId: string; quantity: number; refundAmount: number }>;
 }
 
-const money = (n: number): string => `$${n.toFixed(2)}`;
+// A sale that matches what was typed; several can share a folio (one numbering per store).
+interface SaleMatch {
+  id: number;
+  folio: string | null;
+  date: string;
+  total: number;
+  status: 'Completed' | 'Voided';
+  storeName: string | null;
+}
 
 export function ReturnsWorkspace(): React.JSX.Element {
   const searchParams = useSearchParams();
   const presetSaleId = searchParams.get('saleId') ?? '';
 
-  const [saleIdInput, setSaleIdInput] = React.useState(presetSaleId);
+  const [code, setCode] = React.useState('');
+  const [matches, setMatches] = React.useState<SaleMatch[]>([]);
   const [sale, setSale] = React.useState<SaleDetail | null>(null);
   const [lines, setLines] = React.useState<ReturnLineState[]>([]);
   const [reason, setReason] = React.useState('');
@@ -73,9 +84,8 @@ export function ReturnsWorkspace(): React.JSX.Element {
   const [submitting, setSubmitting] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
 
-  const lookup = React.useCallback(async (rawId: string): Promise<void> => {
-    const id = rawId.trim();
-    if (!id) return;
+  const loadSale = React.useCallback(async (id: string | number): Promise<void> => {
+    setMatches([]);
     setLookupError(null);
     setSubmitError(null);
     setSale(null);
@@ -98,7 +108,7 @@ export function ReturnsWorkspace(): React.JSX.Element {
       console.error('Failed to look up sale', err);
       setLookupError(
         err?.response?.status === 404
-          ? 'No existe una venta con ese número. Revisa el número o búscala en el Historial de ventas.'
+          ? 'No existe una venta con ese número. Búscala en el Historial de ventas.'
           : 'No se pudo buscar la venta. Revisa tu conexión e inténtalo de nuevo.'
       );
     } finally {
@@ -108,8 +118,36 @@ export function ReturnsWorkspace(): React.JSX.Element {
 
   // Arriving from the sales history ("Devolver") loads that sale right away.
   React.useEffect(() => {
-    if (presetSaleId) void lookup(presetSaleId);
-  }, [presetSaleId, lookup]);
+    if (presetSaleId) void loadSale(presetSaleId);
+  }, [presetSaleId, loadSale]);
+
+  // Folio, internal number or a scanner typing either one followed by Enter.
+  const search = async (): Promise<void> => {
+    const text = code.trim();
+    if (!text || loading) return;
+    setLookupError(null);
+    setSubmitError(null);
+    setSale(null);
+    setMatches([]);
+    setLoading(true);
+    try {
+      const res = await apiClient.get<{ items: SaleMatch[] }>('/Sales/lookup', { params: { code: text } });
+      const found = res.data.items;
+      if (found.length === 1) {
+        await loadSale(found[0].id);
+        return;
+      }
+      if (found.length === 0) {
+        setLookupError('No existe una venta con ese folio o número. Búscala en el Historial de ventas.');
+      }
+      setMatches(found);
+      setLoading(false);
+    } catch (err) {
+      console.error('Failed to look up sale', err);
+      setLookupError('No se pudo buscar la venta. Revisa tu conexión e inténtalo de nuevo.');
+      setLoading(false);
+    }
+  };
 
   const setQuantity = (saleItemId: string, quantity: number): void => {
     setLines((prev) =>
@@ -141,7 +179,7 @@ export function ReturnsWorkspace(): React.JSX.Element {
       setToast(`Devolución #${res.data.id} registrada. Reembolsa ${money(res.data.totalRefunded)} al cliente.`);
       setSale(null);
       setLines([]);
-      setSaleIdInput('');
+      setCode('');
     } catch (err: any) {
       console.error('Failed to create return', err);
       setSubmitError(err?.response?.data?.message || 'No se pudo registrar la devolución. Inténtalo de nuevo.');
@@ -155,15 +193,15 @@ export function ReturnsWorkspace(): React.JSX.Element {
   return (
     <Box sx={{ flexGrow: 1 }}>
       <Stack spacing={3}>
-        <Stack spacing={0.5}>
-          <Typography variant="h4" component="h2">
-            Devoluciones
-          </Typography>
-          <Typography variant="body2" color="text.secondary">
-            Busca la venta, indica qué piezas regresan y registra el reembolso. ¿No tienes el número? Encuéntrala en{' '}
-            <RouterLink href={paths.dashboard.salesHistory}>Historial de ventas</RouterLink> y pulsa “Devolver”.
-          </Typography>
-        </Stack>
+        <PageHeader
+          title="Devoluciones"
+          description={
+            <>
+              Busca la venta, indica qué piezas regresan y registra el reembolso. ¿No tienes el folio? Encuéntrala en{' '}
+              <RouterLink href={paths.dashboard.salesHistory}>Historial de ventas</RouterLink> y pulsa “Devolver”.
+            </>
+          }
+        />
 
         <Card>
           <CardContent>
@@ -174,20 +212,20 @@ export function ReturnsWorkspace(): React.JSX.Element {
               alignItems={{ sm: 'flex-start' }}
               onSubmit={(e: React.FormEvent) => {
                 e.preventDefault();
-                void lookup(saleIdInput);
+                void search();
               }}
             >
               <TextField
-                label="Número de venta"
-                value={saleIdInput}
-                onChange={(e) => setSaleIdInput(e.target.value)}
-                type="number"
+                label="Folio o número de venta"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onFocus={(e) => e.target.select()}
                 size="small"
                 autoFocus={!presetSaleId}
-                helperText="El número interno de la venta, no el folio del ticket."
-                sx={{ width: { sm: 260 } }}
+                helperText="Escanea o escribe el folio del ticket (V-000007) o el número (#123)."
+                sx={{ width: { sm: 340 } }}
               />
-              <Button type="submit" variant="contained" disabled={loading || !saleIdInput.trim()} sx={{ minHeight: 40 }}>
+              <Button type="submit" variant="contained" disabled={loading || !code.trim()} sx={{ minHeight: 40 }}>
                 {loading ? 'Buscando…' : 'Buscar venta'}
               </Button>
             </Stack>
@@ -195,6 +233,28 @@ export function ReturnsWorkspace(): React.JSX.Element {
               <Alert severity="error" sx={{ mt: 2 }} onClose={() => setLookupError(null)}>
                 {lookupError}
               </Alert>
+            ) : null}
+            {matches.length > 1 ? (
+              <Box sx={{ mt: 2 }}>
+                <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                  Hay varias ventas con ese dato. Elige la del ticket:
+                </Typography>
+                <Stack spacing={1}>
+                  {matches.map((match) => (
+                    <Button
+                      key={match.id}
+                      variant="outlined"
+                      color="inherit"
+                      onClick={() => void loadSale(match.id)}
+                      sx={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                    >
+                      {match.folio ? `Folio ${match.folio}` : `Número #${match.id}`} · {formatDateTime(match.date)} ·{' '}
+                      {match.storeName ?? 'Sin sucursal'} · {money(match.total)}
+                      {match.status === 'Voided' ? ' · Cancelada' : ''}
+                    </Button>
+                  ))}
+                </Stack>
+              </Box>
             ) : null}
           </CardContent>
         </Card>
@@ -207,7 +267,7 @@ export function ReturnsWorkspace(): React.JSX.Element {
                   <Typography variant="h6">Venta {sale.folio ?? `#${sale.id}`}</Typography>
                   {isVoided ? <Chip label="Cancelada" color="error" size="small" /> : null}
                   <Typography variant="body2" color="text.secondary">
-                    {new Date(sale.date).toLocaleString('es-MX')} · Total {money(sale.total)}
+                    {formatDateTime(sale.date)} · Total {money(sale.total)}
                   </Typography>
                 </Stack>
 
