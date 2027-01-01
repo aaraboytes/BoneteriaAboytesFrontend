@@ -85,7 +85,7 @@ export function StaffTable({
                       <Typography fontWeight={700} variant="subtitle2">
                         {row.fullName}
                       </Typography>
-                      <Chip color={getRoleColor(row.role)} label={row.role} size="small" sx={{ fontWeight: 600 }} />
+                      <Chip color={getRoleColor(row.role)} label={row.role || 'Sin rol'} size="small" sx={{ fontWeight: 600 }} />
                     </Stack>
                     <Typography color="text.secondary" variant="caption">
                       @{row.username} · {storeName(row)}
@@ -116,7 +116,7 @@ export function StaffTable({
                   <TableCell>{row.fullName}</TableCell>
                   <TableCell>@{row.username}</TableCell>
                   <TableCell>
-                    <Chip color={getRoleColor(row.role)} label={row.role} size="small" sx={{ fontWeight: 600 }} />
+                    <Chip color={getRoleColor(row.role)} label={row.role || 'Sin rol'} size="small" sx={{ fontWeight: 600 }} />
                   </TableCell>
                   <TableCell>{storeName(row)}</TableCell>
                 </TableRow>

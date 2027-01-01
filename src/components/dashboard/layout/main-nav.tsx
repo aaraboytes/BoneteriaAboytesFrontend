@@ -11,7 +11,6 @@ import Stack from '@mui/material/Stack';
 import Tooltip from '@mui/material/Tooltip';
 import { BellIcon } from '@phosphor-icons/react/dist/ssr/Bell';
 import { ListIcon } from '@phosphor-icons/react/dist/ssr/List';
-import { UsersIcon } from '@phosphor-icons/react/dist/ssr/Users';
 
 import { usePopover } from '@/hooks/use-popover';
 import { useUser } from '@/hooks/use-user';
@@ -22,7 +21,6 @@ import { paths } from '@/paths';
 import { Logo } from '@/components/core/logo';
 import { MobileNav } from './mobile-nav';
 import { UserPopover } from './user-popover';
-import { ActiveStaffPopover } from './active-staff-popover';
 import { ColorModeToggle } from './color-mode-toggle';
 import { NotificationsPopover, type NotificationRecord } from './notifications-popover';
 import apiClient from '@/lib/api-client';
@@ -33,7 +31,6 @@ export function MainNav(): React.JSX.Element {
   const { user } = useUser();
   const { isCollapsed, toggleCollapsed } = useSidebar();
   const userPopover = usePopover<HTMLButtonElement>();
-  const activeStaffPopover = usePopover<HTMLButtonElement>();
   const notificationsPopover = usePopover<HTMLButtonElement>();
   
   const [notifications, setNotifications] = React.useState<NotificationRecord[]>([]);
@@ -99,11 +96,6 @@ export function MainNav(): React.JSX.Element {
           <Stack sx={{ alignItems: 'center' }} direction="row" spacing={{ xs: 0, sm: 2 }}>
             <ColorModeToggle />
             <ChatWidget />
-            <Tooltip title="Personal activo">
-              <IconButton aria-label="Personal activo" onClick={activeStaffPopover.handleOpen} ref={activeStaffPopover.anchorRef}>
-                <UsersIcon />
-              </IconButton>
-            </Tooltip>
             <Tooltip title="Notificaciones">
               <IconButton aria-label={`Notificaciones${notifications.length > 0 ? `, ${notifications.length} sin leer` : ''}`} onClick={notificationsPopover.handleOpen} ref={notificationsPopover.anchorRef}>
                 <Badge badgeContent={notifications.length} color="success" variant="standard">
@@ -124,7 +116,7 @@ export function MainNav(): React.JSX.Element {
                   {user?.fullName}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
-                  {user?.role}
+                  {user ? user.role || 'Sin rol' : null}
                 </Typography>
               </Box>
             </ButtonBase>
@@ -132,7 +124,6 @@ export function MainNav(): React.JSX.Element {
         </Stack>
       </Box>
       <UserPopover anchorEl={userPopover.anchorRef.current} onClose={userPopover.handleClose} open={userPopover.open} />
-      <ActiveStaffPopover anchorEl={activeStaffPopover.anchorRef.current} onClose={activeStaffPopover.handleClose} open={activeStaffPopover.open} />
       <NotificationsPopover 
         anchorEl={notificationsPopover.anchorRef.current} 
         onClose={notificationsPopover.handleClose} 

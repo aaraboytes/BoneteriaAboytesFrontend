@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Card from '@mui/material/Card';
 import Table from '@mui/material/Table';
@@ -21,7 +22,8 @@ import IconButton from '@mui/material/IconButton';
 import Tooltip from '@mui/material/Tooltip';
 import Chip from '@mui/material/Chip';
 import CircularProgress from '@mui/material/CircularProgress';
-import Paper from '@mui/material/Paper';
+import { DatePicker } from '@mui/x-date-pickers/DatePicker';
+import type { Dayjs } from 'dayjs';
 
 import {
   MagnifyingGlass as SearchIcon,
@@ -81,32 +83,61 @@ function formatEventTime(dateStr: string): { timeStr: string; dateStr: string } 
   return { timeStr, dateStr: dateStrFormatted };
 }
 
+// The API returns at most this many events, the newest ones.
+const EVENT_LIMIT = 200;
+
+// A date still being typed (year 0002, for instance) is not sent to the API.
+const toParam = (date: Dayjs | null): string | undefined =>
+  date?.isValid() && date.year() >= 2000 ? date.format('YYYY-MM-DD') : undefined;
+
 export function ActivityTable(): React.JSX.Element {
   const [activities, setActivities] = React.useState<ActivityItem[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [search, setSearch] = React.useState('');
   const [selectedType, setSelectedType] = React.useState<string>('ALL');
+  const [fromDate, setFromDate] = React.useState<Dayjs | null>(null);
+  const [toDate, setToDate] = React.useState<Dayjs | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const latestRequest = React.useRef(0);
   const [page, setPage] = React.useState(0);
   const [rowsPerPage, setRowsPerPage] = React.useState(15);
 
   // Selected item for dialog
   const [selectedItem, setSelectedItem] = React.useState<ActivityItem | null>(null);
 
+  const from = toParam(fromDate);
+  const to = toParam(toDate);
+  const badRange = Boolean(from && to && from > to);
+
   const fetchActivities = React.useCallback(async () => {
+    // Only the answer to the newest request is shown, whatever order they come back in.
+    const request = ++latestRequest.current;
+    setError(null);
+    if (badRange) {
+      setActivities([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const params: any = {};
       if (search.trim()) params.search = search.trim();
       if (selectedType !== 'ALL') params.type = selectedType;
+      if (from) params.from = from;
+      if (to) params.to = to;
 
       const res = await apiClient.get<ActivityItem[]>('/Activity', { params });
-      setActivities(res.data || []);
+      if (request === latestRequest.current) setActivities(res.data || []);
     } catch (err) {
       console.error('Failed to fetch activity logs:', err);
+      if (request === latestRequest.current) {
+        setActivities([]);
+        setError('No se pudo cargar la actividad.');
+      }
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
-  }, [search, selectedType]);
+  }, [search, selectedType, from, to, badRange]);
 
   React.useEffect(() => {
     fetchActivities();
@@ -214,8 +245,8 @@ export function ActivityTable(): React.JSX.Element {
     <Stack spacing={3}>
       {/* Filters bar */}
       <Card sx={{ p: 2 }}>
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center" justifyContent="space-between">
-          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} alignItems="center" sx={{ width: '100%' }}>
+        <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="center" justifyContent="space-between">
+          <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems="center" useFlexGap sx={{ width: '100%', flexWrap: { md: 'wrap' } }}>
             <TextField
               size="small"
               placeholder="Buscar por usuario, evento o ubicación..."
@@ -231,10 +262,10 @@ export function ActivityTable(): React.JSX.Element {
                   </InputAdornment>
                 ),
               }}
-              sx={{ maxWidth: { sm: 360 }, width: '100%' }}
+              sx={{ flex: { md: '1 1 240px' }, maxWidth: { md: 320 }, width: '100%' }}
             />
 
-            <FormControl size="small" sx={{ minWidth: 200 }}>
+            <FormControl size="small" sx={{ minWidth: 200, width: { xs: '100%', md: 'auto' } }}>
               <InputLabel>Tipo de Evento</InputLabel>
               <Select
                 value={selectedType}
@@ -256,6 +287,27 @@ export function ActivityTable(): React.JSX.Element {
                 <MenuItem value="DOOR_CLOSED">Puertas cerradas</MenuItem>
               </Select>
             </FormControl>
+
+            {(
+              [
+                { label: 'Desde', value: fromDate, set: setFromDate, min: undefined, max: toDate },
+                { label: 'Hasta', value: toDate, set: setToDate, min: fromDate, max: undefined },
+              ] as const
+            ).map((field) => (
+              <DatePicker
+                key={field.label}
+                label={field.label}
+                format="DD/MM/YYYY"
+                value={field.value}
+                minDate={field.min?.isValid() ? field.min : undefined}
+                maxDate={field.max?.isValid() ? field.max : undefined}
+                onChange={(value) => {
+                  field.set(value);
+                  setPage(0);
+                }}
+                slotProps={{ textField: { size: 'small', sx: { width: { xs: '100%', md: 195 }, flexShrink: 0 } }, field: { clearable: true } }}
+              />
+            ))}
           </Stack>
 
           <Tooltip title="Actualizar lista">
@@ -265,6 +317,12 @@ export function ActivityTable(): React.JSX.Element {
           </Tooltip>
         </Stack>
       </Card>
+
+      {badRange ? <Alert severity="warning">La fecha inicial no puede ser posterior a la final.</Alert> : null}
+      {error ? <Alert severity="error">{error}</Alert> : null}
+      {!loading && activities.length >= EVENT_LIMIT ? (
+        <Alert severity="info">Se muestran los {EVENT_LIMIT} eventos más recientes. Acota las fechas para ver los anteriores.</Alert>
+      ) : null}
 
       {/* Main Table */}
       <Card sx={{ overflow: 'hidden', boxShadow: 3 }}>
@@ -279,13 +337,14 @@ export function ActivityTable(): React.JSX.Element {
           <Box sx={{ p: 5, textAlign: 'center' }}>
             <ClockIcon size={48} color="var(--mui-palette-text-secondary)" />
             <Typography variant="h6" sx={{ mt: 2 }}>
-              No se encontraron registro de actividades
+              No se encontraron actividades
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Prueba cambiando el filtro de búsqueda o el tipo de evento seleccionado.
+              Prueba cambiando la búsqueda, el tipo de evento o las fechas.
             </Typography>
           </Box>
         ) : (
+          <>
           <Box sx={{ overflowX: 'auto' }}>
             <Table sx={{ minWidth: 700 }}>
               <TableHead sx={{ bgcolor: 'background.neutral' }}>
@@ -380,6 +439,7 @@ export function ActivityTable(): React.JSX.Element {
                 })}
               </TableBody>
             </Table>
+          </Box>
             <TablePagination
               rowsPerPageOptions={[10, 15, 25, 50]}
               component="div"
@@ -391,7 +451,7 @@ export function ActivityTable(): React.JSX.Element {
               labelRowsPerPage="Filas por página:"
               labelDisplayedRows={({ from, to, count }) => `${from}-${to} de ${count}`}
             />
-          </Box>
+          </>
         )}
       </Card>
 
