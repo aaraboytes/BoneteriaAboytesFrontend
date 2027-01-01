@@ -14,16 +14,12 @@ export const paths = {
     storeMap: (id: string | number) => `/dashboard/stores/${id}/map`,
     products: '/dashboard/products',
     suppliers: '/dashboard/suppliers',
-    services: '/dashboard/services',
     customers: '/dashboard/customers',
     staff: '/dashboard/staff',
     settings: '/dashboard/settings',
     account: '/dashboard/account',
     activity: '/dashboard/activity',
     security: '/dashboard/security',
-    billing: {
-      cashClosing: '/dashboard/billing/cash-closing',
-    },
   },
   errors: { notFound: '/errors/not-found' },
 } as const;
