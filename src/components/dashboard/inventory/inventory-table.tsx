@@ -41,6 +41,7 @@ import {
   Typography,
 } from '@mui/material';
 import apiClient from '@/lib/api-client';
+import { formatMoney } from '@/lib/format';
 import {
   CatalogQuery,
   clearFilters,
@@ -153,6 +154,12 @@ interface InventoryTableProps {
   onOpenMissing?: () => void;
 }
 
+// The server sends "N/A" or "Sin Proveedor" for what was never filled in.
+const filled = (value?: string) => Boolean(value && value !== 'N/A');
+
+// Stays visible while the rest of the table scrolls sideways.
+const stickyActions = { position: 'sticky', right: 0, bgcolor: 'background.paper', borderLeft: 1, borderLeftColor: 'divider' } as const;
+
 const noSummary: InventorySummary = { totalSkus: 0, totalUnits: 0, lowStockCount: 0, outOfStockCount: 0 };
 
 export function InventoryTable({
@@ -240,6 +247,59 @@ export function InventoryTable({
     setEditForm({ ...editValues(item), stockQuantity: item.stockQuantity || 0 });
     reloadFormOptions();
   };
+
+  // Genre, model and color take room only when something on this page has them.
+  const showGenre = items.some((item) => filled(item.genre));
+  const showModel = items.some((item) => filled(item.model));
+  const showColor = items.some((item) => filled(item.color));
+  const columns = 8 + Number(showGenre) + Number(showModel) + Number(showColor);
+
+  const stockChip = (item: InventoryItem) => {
+    const isOut = item.stockQuantity <= 0;
+    const isLow = !isOut && item.stockQuantity <= 5;
+    return (
+      <Chip
+        label={isOut ? 'Agotado' : isLow ? `Poco stock · ${item.stockQuantity}` : `${item.stockQuantity} unid.`}
+        color={isOut ? 'error' : isLow ? 'warning' : 'success'}
+        variant={isOut ? 'filled' : 'outlined'}
+        size="small"
+        sx={{ fontWeight: 700, px: 1 }}
+      />
+    );
+  };
+
+  const editButton = (item: InventoryItem) => (
+    <Tooltip title="Editar producto y existencias">
+      <IconButton size="small" color="primary" aria-label={`Editar ${item.description}`} onClick={() => handleOpenEdit(item)}>
+        <EditIcon size={18} />
+      </IconButton>
+    </Tooltip>
+  );
+
+  const emptyState =
+    loading && items.length === 0 ? (
+      <Stack spacing={2} alignItems="center">
+        <CircularProgress size={40} />
+        <Typography variant="body2" color="text.secondary">
+          Cargando inventario…
+        </Typography>
+      </Stack>
+    ) : items.length === 0 ? (
+      <Stack spacing={1.5} alignItems="center">
+        <PackageIcon size={48} color="var(--mui-palette-text-disabled)" />
+        <Typography variant="h6" color="text.secondary">
+          No hay artículos que coincidan.
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          Prueba con otra búsqueda o quita los filtros.
+        </Typography>
+        {hasFilters && (
+          <Button variant="outlined" size="small" onClick={handleClearFilters} sx={{ mt: 1 }}>
+            Quitar filtros
+          </Button>
+        )}
+      </Stack>
+    ) : null;
 
   const handleSaveProduct = async () => {
     if (!editItem) return;
@@ -499,8 +559,52 @@ export function InventoryTable({
       {/* Main Inventory Data Table */}
       <Card variant="outlined" sx={{ borderRadius: 2 }}>
         <Box sx={{ height: 4 }}>{loading ? <LinearProgress aria-label="Cargando inventario" /> : null}</Box>
-        <TableContainer sx={{ maxHeight: 680, overflowX: 'auto' }}>
-          <Table stickyHeader size="medium" sx={{ minWidth: 1050 }}>
+        {/* Phones: one card per article */}
+        <Stack divider={<Divider />} sx={{ display: { xs: 'flex', md: 'none' } }}>
+          {emptyState ? (
+            <Box sx={{ py: 6, px: 2, textAlign: 'center' }}>{emptyState}</Box>
+          ) : (
+            items.map((item) => {
+              const details = [
+                filled(item.provider) && item.provider !== 'Sin Proveedor' ? item.provider : null,
+                filled(item.genre) ? item.genre : null,
+                filled(item.model) ? item.model : null,
+                filled(item.size) ? `Talla ${item.size}` : null,
+                filled(item.color) ? item.color : null,
+              ].filter(Boolean);
+              return (
+                <Stack key={item.productVariantId || item.id} spacing={1} sx={{ p: 2 }}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'flex-start', justifyContent: 'space-between' }}>
+                    <Box sx={{ minWidth: 0 }}>
+                      <Typography variant="subtitle2" fontWeight={600} sx={{ overflowWrap: 'anywhere' }}>
+                        {item.description}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        #{item.productId || item.sku}
+                        {details.length > 0 ? ` · ${details.join(' · ')}` : ''}
+                      </Typography>
+                    </Box>
+                    {editButton(item)}
+                  </Stack>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Typography variant="subtitle2" fontWeight={700}>
+                      {formatMoney(item.price)}
+                    </Typography>
+                    {stockChip(item)}
+                  </Stack>
+                  {item.mapLocation?.length ? (
+                    <Typography variant="caption" color="text.secondary">
+                      Ubicación: {item.mapLocation.join(', ')}
+                    </Typography>
+                  ) : null}
+                </Stack>
+              );
+            })
+          )}
+        </Stack>
+
+        <TableContainer sx={{ display: { xs: 'none', md: 'block' }, maxHeight: 680, overflowX: 'auto' }}>
+          <Table stickyHeader size="medium" sx={{ minWidth: 900, '& .MuiTableCell-root': { px: 1.25 } }}>
             <TableHead>
               <TableRow>
                 <TableCell style={{ width: '10%' }}>
@@ -533,6 +637,7 @@ export function InventoryTable({
                   </TableSortLabel>
                 </TableCell>
 
+                {showGenre ? (
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
                     active={sort.sort === 'genre'}
@@ -542,7 +647,9 @@ export function InventoryTable({
                     Género
                   </TableSortLabel>
                 </TableCell>
+                ) : null}
 
+                {showModel ? (
                 <TableCell style={{ width: '10%' }}>
                   <TableSortLabel
                     active={sort.sort === 'model'}
@@ -552,6 +659,7 @@ export function InventoryTable({
                     Modelo
                   </TableSortLabel>
                 </TableCell>
+                ) : null}
 
                 <TableCell style={{ width: '9%' }}>
                   <TableSortLabel
@@ -563,6 +671,7 @@ export function InventoryTable({
                   </TableSortLabel>
                 </TableCell>
 
+                {showColor ? (
                 <TableCell style={{ width: '11%' }}>
                   <TableSortLabel
                     active={sort.sort === 'color'}
@@ -572,6 +681,7 @@ export function InventoryTable({
                     Color
                   </TableSortLabel>
                 </TableCell>
+                ) : null}
 
                 <TableCell align="right" style={{ width: '10%' }}>
                   <TableSortLabel
@@ -599,48 +709,21 @@ export function InventoryTable({
                   </Typography>
                 </TableCell>
 
-                <TableCell align="right" style={{ width: '5%' }}>
+                <TableCell align="right" sx={{ ...stickyActions, zIndex: 3 }} style={{ width: '5%' }}>
                   Acciones
                 </TableCell>
               </TableRow>
             </TableHead>
 
             <TableBody>
-              {loading && items.length === 0 ? (
+              {emptyState ? (
                 <TableRow>
-                  <TableCell colSpan={11} align="center" sx={{ py: 8 }}>
-                    <Stack spacing={2} alignItems="center">
-                      <CircularProgress size={40} />
-                      <Typography variant="body2" color="text.secondary">
-                        Cargando inventario…
-                      </Typography>
-                    </Stack>
-                  </TableCell>
-                </TableRow>
-              ) : items.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={11} align="center" sx={{ py: 8 }}>
-                    <Stack spacing={1.5} alignItems="center">
-                      <PackageIcon size={48} color="var(--mui-palette-text-disabled)" />
-                      <Typography variant="h6" color="text.secondary">
-                        No hay artículos que coincidan.
-                      </Typography>
-                      <Typography variant="body2" color="text.disabled">
-                        Prueba con otra búsqueda o quita los filtros.
-                      </Typography>
-                      {hasFilters && (
-                        <Button variant="outlined" size="small" onClick={handleClearFilters} sx={{ mt: 1 }}>
-                          Quitar filtros
-                        </Button>
-                      )}
-                    </Stack>
+                  <TableCell colSpan={columns} align="center" sx={{ py: 8 }}>
+                    {emptyState}
                   </TableCell>
                 </TableRow>
               ) : (
                 items.map((item) => {
-                  const isOut = item.stockQuantity <= 0;
-                  const isLow = item.stockQuantity > 0 && item.stockQuantity <= 5;
-
                   return (
                     <TableRow
                       hover
@@ -692,6 +775,7 @@ export function InventoryTable({
                         )}
                       </TableCell>
 
+                      {showGenre ? (
                       <TableCell>
                         {item.genre && item.genre !== 'N/A' ? (
                           <Chip label={item.genre} size="small" variant="outlined" sx={{ fontSize: 11, height: 20 }} />
@@ -701,7 +785,9 @@ export function InventoryTable({
                           </Typography>
                         )}
                       </TableCell>
+                      ) : null}
 
+                      {showModel ? (
                       <TableCell>
                         {item.model && item.model !== 'N/A' ? (
                           <Chip label={item.model} size="small" color="info" variant="outlined" sx={{ fontSize: 11, height: 20 }} />
@@ -711,6 +797,7 @@ export function InventoryTable({
                           </Typography>
                         )}
                       </TableCell>
+                      ) : null}
 
                       <TableCell>
                         {item.size && item.size !== 'N/A' ? (
@@ -728,6 +815,7 @@ export function InventoryTable({
                         )}
                       </TableCell>
 
+                      {showColor ? (
                       <TableCell>
                         {item.color && item.color !== 'N/A' ? (
                           <Chip label={item.color} size="small" variant="outlined" sx={{ fontSize: 11, height: 22 }} />
@@ -737,27 +825,20 @@ export function InventoryTable({
                           </Typography>
                         )}
                       </TableCell>
+                      ) : null}
 
                       <TableCell align="right">
                         <Typography variant="subtitle2" fontWeight={700} color="text.primary">
-                          ${item.price.toLocaleString('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {formatMoney(item.price)}
                         </Typography>
                         {item.cost > 0 && (
                           <Typography variant="caption" color="text.disabled" display="block">
-                            Costo: ${item.cost.toFixed(2)}
+                            Costo: {formatMoney(item.cost)}
                           </Typography>
                         )}
                       </TableCell>
 
-                      <TableCell align="center">
-                        <Chip
-                          label={isOut ? 'Agotado' : isLow ? `Poco stock · ${item.stockQuantity}` : `${item.stockQuantity} unid.`}
-                          color={isOut ? 'error' : isLow ? 'warning' : 'success'}
-                          variant={isOut ? 'filled' : 'outlined'}
-                          size="small"
-                          sx={{ fontWeight: 700, px: 1 }}
-                        />
-                      </TableCell>
+                      <TableCell align="center">{stockChip(item)}</TableCell>
 
                       <TableCell>
                         {item.mapLocation && Array.isArray(item.mapLocation) && item.mapLocation.length > 0 ? (
@@ -779,12 +860,8 @@ export function InventoryTable({
                         )}
                       </TableCell>
 
-                      <TableCell align="right">
-                        <Tooltip title="Editar producto y existencias">
-                          <IconButton size="small" color="primary" aria-label={`Editar ${item.description}`} onClick={() => handleOpenEdit(item)}>
-                            <EditIcon size={18} />
-                          </IconButton>
-                        </Tooltip>
+                      <TableCell align="right" sx={{ ...stickyActions, zIndex: 1 }}>
+                        {editButton(item)}
                       </TableCell>
                     </TableRow>
                   );

@@ -8,20 +8,18 @@ import {
   Button,
   Chip,
   CircularProgress,
-  Container,
   Divider,
-  Grid,
   IconButton,
   List,
   ListItem,
   Paper,
   OutlinedInput,
-  Select,
-  Snackbar,
   Stack,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from '@mui/material';
+import type { Theme } from '@mui/material/styles';
 import {
   ArrowLeft as ArrowLeftIcon,
   FloppyDisk as SaveIcon,
@@ -53,6 +51,9 @@ import {
 } from '@phosphor-icons/react';
 import * as fabric from 'fabric';
 import apiClient from '@/lib/api-client';
+import { ConfirmDialog } from '@/components/core/confirm-dialog';
+import { NoticeSnackbar } from '@/components/core/notice-snackbar';
+import { PageHeader } from '@/components/core/page-header';
 
 const COLOR_PALETTE = [
   '#2563eb', // Blue
@@ -65,6 +66,39 @@ const COLOR_PALETTE = [
   '#1e293b', // Dark Slate
   '#f1f5f9', // Light Gray
 ];
+
+// Saved with each object on top of what fabric writes by itself. `toJSON()` ignores extra names: use `toObject`.
+const SAVED_PROPS = [
+  'customId',
+  'customName',
+  'parentId',
+  'lockMovementX',
+  'lockMovementY',
+  'lockRotation',
+  'lockScalingX',
+  'lockScalingY',
+];
+
+const serializeMap = (canvas: fabric.Canvas): string => JSON.stringify(canvas.toObject(SAVED_PROPS));
+
+// Objects saved without a name are identified elsewhere (product locations) by their text, or "Zona N".
+const defaultName = (obj: any, index: number): string => {
+  const textObj = typeof obj.getObjects === 'function' ? obj.getObjects().find((o: any) => o.text) : obj;
+  return textObj?.text || `Zona ${index + 1}`;
+};
+
+// Zooms out so the whole map fits on a small screen. Only changes the view, not the objects.
+const fitToView = (canvas: fabric.Canvas) => {
+  const boxes = canvas.getObjects().map((o) => o.getBoundingRect());
+  if (boxes.length === 0) return;
+  const left = Math.min(...boxes.map((b) => b.left));
+  const top = Math.min(...boxes.map((b) => b.top));
+  const width = Math.max(...boxes.map((b) => b.left + b.width)) - left;
+  const height = Math.max(...boxes.map((b) => b.top + b.height)) - top;
+  if (left >= 0 && top >= 0 && left + width <= canvas.getWidth() && top + height <= canvas.getHeight()) return;
+  const zoom = Math.min(1, (canvas.getWidth() - 24) / width, (canvas.getHeight() - 24) / height);
+  canvas.setViewportTransform([zoom, 0, 0, zoom, 12 - left * zoom, 12 - top * zoom]);
+};
 
 export interface HierarchyItem {
   id: string;
@@ -86,11 +120,22 @@ export default function StoreMapEditorPage(): React.JSX.Element {
   const [initialMapData, setInitialMapData] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState<boolean>(true);
   const [saving, setSaving] = React.useState<boolean>(false);
-  const [toast, setToast] = React.useState<{ open: boolean; message: string; severity: 'success' | 'error' }>({
-    open: false,
-    message: '',
-    severity: 'success',
-  });
+  const [toast, setToast] = React.useState<{ message: string; severity: 'success' | 'error' } | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [dirty, setDirty] = React.useState(false);
+  // The map as it was loaded or last saved. null until it is on the canvas, so loading never counts as a change.
+  const savedMapRef = React.useRef<string | null>(null);
+  const [confirmClear, setConfirmClear] = React.useState(false);
+  const [leaveAction, setLeaveAction] = React.useState<(() => void) | null>(null);
+
+  // Small screens only look at the map.
+  const readOnly = useMediaQuery((theme: Theme) => theme.breakpoints.down('md'), { noSsr: true });
+  const readOnlyRef = React.useRef(readOnly);
+  readOnlyRef.current = readOnly;
+  const wide = useMediaQuery((theme: Theme) => theme.breakpoints.up('xl'), { noSsr: true });
+  const [toolsOpen, setToolsOpen] = React.useState(true);
+  const [treeChoice, setTreeChoice] = React.useState<boolean | null>(null);
+  const treeOpen = treeChoice ?? wide;
 
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const canvasContainerRef = React.useRef<HTMLDivElement | null>(null);
@@ -164,7 +209,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
       } catch (err) {
         console.error('Failed to load store data', err);
         if (isMounted) {
-          setToast({ open: true, message: 'No se pudo cargar la información de la sucursal', severity: 'error' });
+          setLoadError('No se pudo cargar el mapa de la sucursal. Recarga la página para intentarlo de nuevo.');
         }
       } finally {
         if (isMounted) {
@@ -191,8 +236,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
         obj.customId = `obj_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       }
       if (!obj.customName) {
-        const typeName = obj.type === 'textbox' || obj.type === 'text' ? 'Texto' : 'Rectángulo';
-        obj.customName = `${typeName} ${index + 1}`;
+        obj.customName = defaultName(obj, index);
       }
       return {
         id: obj.customId,
@@ -205,7 +249,10 @@ export default function StoreMapEditorPage(): React.JSX.Element {
       };
     });
 
-    setHierarchyItems(items);
+    // A child whose parent was deleted goes back to the root instead of disappearing from the list.
+    const ids = new Set(items.map((item) => item.id));
+    setHierarchyItems(items.map((item) => (item.parentId && !ids.has(item.parentId) ? { ...item, parentId: null } : item)));
+    if (savedMapRef.current !== null) setDirty(serializeMap(canvas) !== savedMapRef.current);
 
     const activeObj = canvas.getActiveObject() as any;
     setSelectedObjectId(activeObj ? activeObj.customId || null : null);
@@ -213,9 +260,11 @@ export default function StoreMapEditorPage(): React.JSX.Element {
 
   // 2. Initialize Fabric Canvas & Dynamic Resize Observer & Middle Click Panning
   React.useEffect(() => {
-    if (loading || !canvasRef.current || !canvasContainerRef.current) return;
+    if (loading || loadError || !canvasRef.current || !canvasContainerRef.current) return;
 
-    const containerWidth = Math.max(canvasContainerRef.current.clientWidth - 16, 500);
+    let disposed = false;
+    savedMapRef.current = null;
+    const containerWidth = Math.max(canvasContainerRef.current.clientWidth - 8, 200);
 
     const initCanvas = new fabric.Canvas(canvasRef.current, {
       width: containerWidth,
@@ -256,18 +305,24 @@ export default function StoreMapEditorPage(): React.JSX.Element {
     initCanvas.on('object:added', handleObjectChange);
     initCanvas.on('object:removed', handleObjectChange);
     initCanvas.on('object:modified', handleObjectChange);
+    initCanvas.on('text:changed', handleObjectChange);
 
     // Middle Click Canvas Panning Navigation
     let isMiddleClickPanning = false;
     let lastMousePos = { x: 0, y: 0 };
 
+    const pointerOf = (evt: any) => {
+      const point = evt.touches?.[0] ?? evt;
+      return { x: point.clientX || 0, y: point.clientY || 0 };
+    };
+
     initCanvas.on('mouse:down', (opt) => {
       const evt = opt.e as MouseEvent;
-      if (evt && (evt.button === 1 || evt.buttons === 4)) {
+      if (evt && (readOnlyRef.current || evt.button === 1 || evt.buttons === 4)) {
         isMiddleClickPanning = true;
         initCanvas.defaultCursor = 'grabbing';
         initCanvas.setCursor('grabbing');
-        lastMousePos = { x: evt.clientX || 0, y: evt.clientY || 0 };
+        lastMousePos = pointerOf(evt);
         evt.preventDefault();
         evt.stopPropagation();
       }
@@ -277,10 +332,9 @@ export default function StoreMapEditorPage(): React.JSX.Element {
       if (isMiddleClickPanning) {
         const evt = opt.e as MouseEvent;
         if (evt) {
-          const deltaX = (evt.clientX || 0) - lastMousePos.x;
-          const deltaY = (evt.clientY || 0) - lastMousePos.y;
-          initCanvas.relativePan(new fabric.Point(deltaX, deltaY));
-          lastMousePos = { x: evt.clientX || 0, y: evt.clientY || 0 };
+          const next = pointerOf(evt);
+          initCanvas.relativePan(new fabric.Point(next.x - lastMousePos.x, next.y - lastMousePos.y));
+          lastMousePos = next;
           evt.preventDefault();
           evt.stopPropagation();
         }
@@ -345,24 +399,35 @@ export default function StoreMapEditorPage(): React.JSX.Element {
     });
 
     // Load saved map json
+    const onLoaded = () => {
+      if (disposed) return;
+      updateHierarchyList(); // assigns the missing ids and names
+      // Without a previous position a parent would not drag its children on the first move.
+      initCanvas.getObjects().forEach((obj: any) => {
+        prevPositionsRef.current[obj.customId] = { left: obj.left || 0, top: obj.top || 0 };
+      });
+      savedMapRef.current = serializeMap(initCanvas);
+      setDirty(false);
+      initCanvas.skipTargetFind = readOnlyRef.current;
+      initCanvas.selection = !readOnlyRef.current;
+      fitToView(initCanvas);
+      setZoomLevel(initCanvas.getZoom());
+      initCanvas.renderAll();
+    };
+
     if (initialMapData) {
+      const failed = (e: unknown) => {
+        console.error('Failed to load the saved map', e);
+        // Saving now would replace the stored map with an empty one.
+        if (!disposed) setLoadError('El mapa guardado no se pudo abrir. No se ha modificado.');
+      };
       try {
-        const parsedData = JSON.parse(initialMapData);
-        const loadResult = initCanvas.loadFromJSON(parsedData);
-        if (loadResult && typeof (loadResult as any).then === 'function') {
-          (loadResult as any).then(() => {
-            initCanvas.renderAll();
-            updateHierarchyList();
-          });
-        } else {
-          initCanvas.renderAll();
-          updateHierarchyList();
-        }
+        initCanvas.loadFromJSON(JSON.parse(initialMapData)).then(onLoaded).catch(failed);
       } catch (e) {
-        console.error('Failed to parse saved map json', e);
+        failed(e);
       }
     } else {
-      updateHierarchyList();
+      onLoaded();
     }
 
     // Dynamic Container Resize Observer
@@ -381,11 +446,52 @@ export default function StoreMapEditorPage(): React.JSX.Element {
     }
 
     return () => {
+      disposed = true;
       resizeObserver.disconnect();
       initCanvas.dispose();
       fabricCanvasRef.current = null;
     };
-  }, [loading, initialMapData, updateHierarchyList]);
+  }, [loading, loadError, initialMapData, updateHierarchyList]);
+
+  React.useEffect(() => {
+    const canvas = fabricCanvasRef.current;
+    if (!canvas || savedMapRef.current === null) return;
+    canvas.discardActiveObject();
+    canvas.skipTargetFind = readOnly;
+    canvas.selection = !readOnly;
+    canvas.setViewportTransform([1, 0, 0, 1, 0, 0]);
+    fitToView(canvas);
+    setZoomLevel(canvas.getZoom());
+    canvas.renderAll();
+  }, [readOnly]);
+
+  // Warn before losing unsaved changes: closing or reloading the tab, and links inside the app.
+  React.useEffect(() => {
+    if (!dirty) return;
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const onClick = (e: MouseEvent) => {
+      const link = (e.target as HTMLElement).closest?.('a[href]');
+      const href = link?.getAttribute('href');
+      if (!href?.startsWith('/') || link?.getAttribute('target') === '_blank' || e.ctrlKey || e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setLeaveAction(() => () => router.push(href));
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    document.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      document.removeEventListener('click', onClick, true);
+    };
+  }, [dirty, router]);
+
+  const leave = (action: () => void) => {
+    if (dirty) setLeaveAction(() => action);
+    else action();
+  };
 
   // Copy & Paste Functionality (Supports Single and Multi-Select ActiveSelection)
   const handleCopy = React.useCallback(() => {
@@ -451,7 +557,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
       };
     });
 
-    setToast({ open: true, message: `¡${clipboardRef.current.length} objeto(s) copiado(s)!`, severity: 'success' });
+    setToast({ message: `¡${clipboardRef.current.length} objeto(s) copiado(s)!`, severity: 'success' });
   }, []);
 
   const handlePaste = React.useCallback(async () => {
@@ -555,14 +661,14 @@ export default function StoreMapEditorPage(): React.JSX.Element {
 
     canvas.renderAll();
     updateHierarchyList();
-    setToast({ open: true, message: `¡${pastedObjects.length} objeto(s) pegado(s)!`, severity: 'success' });
+    setToast({ message: `¡${pastedObjects.length} objeto(s) pegado(s)!`, severity: 'success' });
   }, [updateHierarchyList]);
 
   // Global Keyboard Shortcuts (Ctrl+C / Ctrl+V)
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeTag = document.activeElement?.tagName.toLowerCase();
-      if (activeTag === 'input' || activeTag === 'textarea') return;
+      if (readOnlyRef.current || activeTag === 'input' || activeTag === 'textarea') return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
         handleCopy();
@@ -939,7 +1045,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
               },
             }}
           >
-            <Stack direction="row" alignItems="center" spacing={1} sx={{ overflow: 'hidden', mr: 1 }}>
+            <Stack direction="row" alignItems="center" spacing={1} sx={{ flex: 1, minWidth: 0, mr: 1, '& > svg': { flexShrink: 0 } }}>
               <DragHandleIcon size={16} color="#94a3b8" />
 
               {hasSubChildren ? (
@@ -974,15 +1080,14 @@ export default function StoreMapEditorPage(): React.JSX.Element {
                   }}
                   onBlur={() => handleSaveRename(item.id)}
                   onClick={(e) => e.stopPropagation()}
-                  sx={{ height: 26, fontSize: 12, px: 1, py: 0, maxWidth: 110, bgcolor: 'background.paper' }}
+                  sx={{ height: 26, fontSize: 12, px: 1, py: 0, flex: 1, minWidth: 0, bgcolor: 'background.paper' }}
                 />
               ) : (
                 <Tooltip title="Doble clic para renombrar">
                   <Typography
                     variant="body2"
                     fontWeight={isSelected ? 800 : 600}
-                    noWrap
-                    sx={{ fontSize: 13, cursor: 'pointer' }}
+                    sx={{ fontSize: 13, cursor: 'pointer', minWidth: 0, overflowWrap: 'anywhere' }}
                     onDoubleClick={(e) => handleStartRename(item, e)}
                   >
                     {item.name}
@@ -1006,7 +1111,8 @@ export default function StoreMapEditorPage(): React.JSX.Element {
               ) : (
                 <IconButton
                   size="small"
-                  onClick={(e) => handleStartRename(item, e)}
+                  aria-label={`Renombrar ${item.name}`}
+                onClick={(e) => handleStartRename(item, e)}
                   color="default"
                 >
                   <EditIcon size={14} />
@@ -1015,6 +1121,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
 
               <IconButton
                 size="small"
+                aria-label={`${item.visible ? 'Ocultar' : 'Mostrar'} ${item.name}`}
                 onClick={(e) => handleToggleVisibility(item.id, e)}
                 color={item.visible ? 'default' : 'error'}
               >
@@ -1023,6 +1130,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
 
               <IconButton
                 size="small"
+                aria-label={`${item.locked ? 'Desbloquear' : 'Bloquear'} ${item.name}`}
                 onClick={(e) => handleToggleLock(item.id, e)}
                 color={item.locked ? 'warning' : 'default'}
               >
@@ -1052,7 +1160,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
   };
 
   const handleClearCanvas = () => {
-    if (!window.confirm('¿Estás seguro de borrar todos los objetos del mapa?')) return;
+    setConfirmClear(false);
     const canvas = fabricCanvasRef.current;
     if (!canvas) return;
     canvas.clear();
@@ -1069,6 +1177,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
     if (activeObj) {
       canvas.bringObjectToFront(activeObj);
       canvas.renderAll();
+      updateHierarchyList();
     }
   };
 
@@ -1079,35 +1188,31 @@ export default function StoreMapEditorPage(): React.JSX.Element {
     if (activeObj) {
       canvas.sendObjectToBack(activeObj);
       canvas.renderAll();
+      updateHierarchyList();
     }
   };
 
   // Save & Export
   const handleSaveMap = async () => {
     const canvas = fabricCanvasRef.current;
-    if (!canvas) return;
+    // Not loaded yet: saving now would replace the stored map with an empty one.
+    if (!canvas || savedMapRef.current === null) return;
 
     setSaving(true);
     try {
-      const jsonMap = JSON.stringify((canvas as any).toJSON(['customId', 'customName', 'parentId', 'lockMovementX', 'lockMovementY']));
+      const jsonMap = serializeMap(canvas);
       await apiClient.put(`/Stores/${storeId}`, {
         name: storeName,
         code: storeCode,
         mapData: jsonMap,
       });
 
-      setToast({
-        open: true,
-        message: '¡El mapa se guardó exitosamente en la sucursal!',
-        severity: 'success',
-      });
-    } catch (err) {
+      savedMapRef.current = jsonMap;
+      setDirty(serializeMap(canvas) !== jsonMap);
+      setToast({ message: 'Mapa guardado.', severity: 'success' });
+    } catch (err: any) {
       console.error('Failed to save map', err);
-      setToast({
-        open: true,
-        message: 'Ocurrió un error al guardar el mapa.',
-        severity: 'error',
-      });
+      setToast({ message: err?.response?.data?.message || 'No se pudo guardar el mapa.', severity: 'error' });
     } finally {
       setSaving(false);
     }
@@ -1135,7 +1240,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
         <Stack spacing={2} alignItems="center">
           <CircularProgress size={48} />
           <Typography variant="body1" color="text.secondary">
-            Cargando Diseñador de Mapa Fabric.js...
+            Cargando mapa…
           </Typography>
         </Stack>
       </Box>
@@ -1143,67 +1248,116 @@ export default function StoreMapEditorPage(): React.JSX.Element {
   }
 
   return (
-    <Box component="main" sx={{ flexGrow: 1, minHeight: '100vh', bgcolor: 'background.default', py: 3, px: { xs: 2, md: 3 } }}>
-      <Container maxWidth="xl">
-        <Stack spacing={3}>
-          {/* Header Bar */}
-          <Paper elevation={0} sx={{ p: 2.5, borderRadius: 3, border: '1px solid var(--mui-palette-divider)' }}>
-            <Stack direction={{ xs: 'column', md: 'row' }} justifyContent="space-between" alignItems={{ xs: 'stretch', md: 'center' }} spacing={2}>
-              <Stack direction="row" spacing={2} alignItems="center">
-                <IconButton color="default" onClick={() => router.push('/dashboard/stores')}>
-                  <ArrowLeftIcon size={24} />
+    <Stack spacing={2}>
+      <PageHeader
+        actions={
+          <>
+            <Button
+              color="inherit"
+              onClick={() => leave(() => router.push('/dashboard/stores'))}
+              startIcon={<ArrowLeftIcon size={20} />}
+            >
+              Sucursales
+            </Button>
+            <Button color="inherit" onClick={handleExportImage} startIcon={<ExportIcon size={20} />} variant="outlined">
+              Exportar PNG
+            </Button>
+            {readOnly ? null : (
+              <Button
+                disabled={saving || Boolean(loadError)}
+                onClick={handleSaveMap}
+                startIcon={saving ? <CircularProgress size={20} color="inherit" /> : <SaveIcon size={20} />}
+                variant="contained"
+              >
+                {saving ? 'Guardando…' : 'Guardar mapa'}
+              </Button>
+            )}
+            <Button color="inherit" onClick={() => leave(() => window.close())} startIcon={<CloseIcon size={20} />}>
+              Cerrar pestaña
+            </Button>
+          </>
+        }
+        description={
+          readOnly
+            ? `${storeCode} · Solo lectura: arrastra para mover el mapa. Para editarlo usa una computadora.`
+            : `${storeCode} · Mueve el lienzo con el botón central · Ctrl+C y Ctrl+V copian y pegan`
+        }
+        title={`Mapa de ${storeName}`}
+      />
+
+      {loadError ? (
+        <Alert severity="error">{loadError}</Alert>
+      ) : (
+        <>
+          <Stack direction="row" spacing={1} sx={{ alignItems: 'center', flexWrap: 'wrap' }} useFlexGap>
+            {readOnly ? null : (
+              <>
+                <Button aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)} size="small" variant={toolsOpen ? 'contained' : 'outlined'}>
+                  Herramientas
+                </Button>
+                <Button
+                  aria-expanded={treeOpen}
+                  onClick={() => setTreeChoice(!treeOpen)}
+                  size="small"
+                  startIcon={<HierarchyIcon size={18} />}
+                  variant={treeOpen ? 'contained' : 'outlined'}
+                >
+                  Jerarquía
+                </Button>
+              </>
+            )}
+            {dirty ? <Chip color="warning" label="Cambios sin guardar" role="status" size="small" /> : null}
+            <Box sx={{ flexGrow: 1 }} />
+            {/* Floating Canvas Zoom Bar */}
+            <Paper
+              elevation={0}
+              sx={{
+                px: 1.5,
+                py: 0.5,
+                borderRadius: 3,
+                                    border: '1px solid var(--mui-palette-divider)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 1,
+              }}
+            >
+              <Tooltip title="Alejar (Zoom Out)">
+                <IconButton size="small" onClick={handleZoomOut}>
+                  <ZoomOutIcon size={18} />
                 </IconButton>
-                <Box>
-                  <Typography variant="h5" fontWeight={800}>
-                    Diseñador de Mapa — {storeName}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    Código: <strong>{storeCode}</strong> | Paneo con Botón Central | Copiar (Ctrl+C) y Pegar (Ctrl+V)
-                  </Typography>
-                </Box>
-              </Stack>
+              </Tooltip>
 
-              <Stack direction="row" spacing={1.5} flexWrap="wrap">
-                <Button
-                  variant="outlined"
-                  color="inherit"
-                  startIcon={<ExportIcon size={20} />}
-                  onClick={handleExportImage}
-                  sx={{ borderRadius: 2 }}
-                >
-                  Exportar PNG
-                </Button>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  startIcon={saving ? <CircularProgress size={20} color="inherit" /> : <SaveIcon size={20} />}
-                  onClick={handleSaveMap}
-                  disabled={saving}
-                  sx={{ borderRadius: 2, fontWeight: 700, px: 3 }}
-                >
-                  {saving ? 'Guardando...' : 'Guardar Mapa'}
-                </Button>
-                <Button
-                  variant="text"
-                  color="secondary"
-                  startIcon={<CloseIcon size={20} />}
-                  onClick={() => window.close()}
-                  sx={{ borderRadius: 2 }}
-                >
-                  Cerrar Pestaña
-                </Button>
-              </Stack>
-            </Stack>
-          </Paper>
+              <Chip
+                label={`${Math.round(zoomLevel * 100)}%`}
+                size="small"
+                variant="outlined"
+                sx={{ fontWeight: 700, fontSize: 11, height: 24 }}
+              />
 
-          {/* 3-Column Responsive Workspace Layout */}
-          <Grid container spacing={2.5} alignItems="stretch">
-            {/* 1. Left Toolbar */}
-            <Grid size={{ xs: 12, md: 3, lg: 2.5 }}>
+              <Tooltip title="Acercar (Zoom In)">
+                <IconButton size="small" onClick={handleZoomIn}>
+                  <ZoomInIcon size={18} />
+                </IconButton>
+              </Tooltip>
+
+              <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+
+              <Tooltip title="Restablecer Zoom (100%)">
+                <IconButton size="small" onClick={handleZoomReset}>
+                  <ZoomResetIcon size={18} />
+                </IconButton>
+              </Tooltip>
+            </Paper>
+
+          </Stack>
+
+          <Stack direction="row" spacing={2} sx={{ alignItems: 'flex-start' }}>
+            {!readOnly && toolsOpen ? (
+              <Box sx={{ width: 220, flexShrink: 0 }}>
               <Paper elevation={0} sx={{ p: 2, borderRadius: 3, border: '1px solid var(--mui-palette-divider)', height: '100%' }}>
                 <Stack spacing={2.5}>
                   <Typography variant="subtitle1" fontWeight={700}>
-                    🛠️ Herramientas
+                    Herramientas
                   </Typography>
 
                   {/* Add Shapes */}
@@ -1400,111 +1554,37 @@ export default function StoreMapEditorPage(): React.JSX.Element {
                     variant="text"
                     color="error"
                     startIcon={<ClearIcon size={16} />}
-                    onClick={handleClearCanvas}
+                    onClick={() => setConfirmClear(true)}
                     fullWidth
                   >
                     Limpiar Lienzo
                   </Button>
                 </Stack>
               </Paper>
-            </Grid>
+              </Box>
+            ) : null}
 
-            {/* 2. Center Responsive Fabric Canvas + Zoom & Panning */}
-            <Grid size={{ xs: 12, md: 6, lg: 6.5 }}>
-              <Paper
-                elevation={0}
-                sx={{
-                  p: 2,
-                  borderRadius: 3,
-                  border: '1px solid var(--mui-palette-divider)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  bgcolor: 'background.paper',
-                  minHeight: 620,
-                  position: 'relative',
-                  width: '100%',
-                }}
-              >
-                {/* Floating Canvas Zoom Bar */}
-                <Paper
-                  elevation={3}
-                  sx={{
-                    position: 'absolute',
-                    top: 16,
-                    right: 20,
-                    zIndex: 10,
-                    px: 1.5,
-                    py: 0.5,
-                    borderRadius: 3,
-                    bgcolor: 'rgba(var(--mui-palette-background-paperChannel) / 0.95)',
-                    backdropFilter: 'blur(4px)',
-                    border: '1px solid var(--mui-palette-divider)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 1,
-                  }}
-                >
-                  <Tooltip title="Alejar (Zoom Out)">
-                    <IconButton size="small" onClick={handleZoomOut}>
-                      <ZoomOutIcon size={18} />
-                    </IconButton>
-                  </Tooltip>
+            {/* The canvas takes all the room the panels leave */}
+            <Box
+              ref={canvasContainerRef}
+              onAuxClick={(e: React.MouseEvent) => { if (e.button === 1) e.preventDefault(); }}
+              onMouseDown={(e: React.MouseEvent) => { if (e.button === 1) e.preventDefault(); }}
+              sx={{
+                flex: 1,
+                minWidth: 0,
+                border: '2px dashed var(--mui-palette-divider)',
+                borderRadius: 2,
+                overflow: 'hidden',
+                bgcolor: 'background.default',
+                display: 'flex',
+                justifyContent: 'center',
+              }}
+            >
+              <canvas ref={canvasRef} />
+            </Box>
 
-                  <Chip
-                    label={`${Math.round(zoomLevel * 100)}%`}
-                    size="small"
-                    variant="outlined"
-                    sx={{ fontWeight: 700, fontSize: 11, height: 24 }}
-                  />
-
-                  <Tooltip title="Acercar (Zoom In)">
-                    <IconButton size="small" onClick={handleZoomIn}>
-                      <ZoomInIcon size={18} />
-                    </IconButton>
-                  </Tooltip>
-
-                  <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
-
-                  <Tooltip title="Restablecer Zoom (100%)">
-                    <IconButton size="small" onClick={handleZoomReset}>
-                      <ZoomResetIcon size={18} />
-                    </IconButton>
-                  </Tooltip>
-                </Paper>
-
-                <Typography variant="caption" color="text.secondary" mb={2}>
-                  🖱️ Haz clic central para panear el lienzo | ⌨️ Ctrl+C / Ctrl+V para copiar/pegar
-                </Typography>
-
-                {/* Canvas Responsive Wrapper */}
-                <Box
-                  ref={canvasContainerRef}
-                  onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }}
-                  onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-                  sx={{
-                    width: '100%',
-                    maxWidth: '100%',
-                    display: 'flex',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                    border: '2px dashed var(--mui-palette-divider)',
-                    borderRadius: 2,
-                    boxShadow: '0 4px 12px rgba(0,0,0,0.05)',
-                    overflow: 'hidden',
-                    bgcolor: 'background.default',
-                    '& .canvas-container': {
-                      maxWidth: '100% !important',
-                    },
-                  }}
-                >
-                  <canvas ref={canvasRef} />
-                </Box>
-              </Paper>
-            </Grid>
-
-            {/* 3. Right Photoshop Drag & Drop Hierarchy Panel */}
-            <Grid size={{ xs: 12, md: 3, lg: 3 }}>
+            {!readOnly && treeOpen ? (
+              <Box sx={{ width: 300, flexShrink: 0 }}>
               <Paper
                 elevation={0}
                 sx={{
@@ -1520,7 +1600,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
                   <Stack direction="row" spacing={1} alignItems="center">
                     <HierarchyIcon size={22} color="#2563eb" />
                     <Typography variant="subtitle1" fontWeight={700}>
-                      Jerarquía(Drag & Drop)
+                      Jerarquía
                     </Typography>
                   </Stack>
 
@@ -1550,7 +1630,7 @@ export default function StoreMapEditorPage(): React.JSX.Element {
                     <Stack direction="row" spacing={1} justifyContent="center" alignItems="center">
                       <RootDropIcon size={18} color="#2563eb" />
                       <Typography variant="caption" fontWeight={700} color={isRootDropActive ? 'primary.main' : 'text.secondary'}>
-                        📍 Soltar aquí para Nivel Raíz (Sin Padre)
+                        Soltar aquí para dejarlo sin padre
                       </Typography>
                     </Stack>
                   </Box>
@@ -1570,26 +1650,41 @@ export default function StoreMapEditorPage(): React.JSX.Element {
                   </Box>
                 </Stack>
               </Paper>
-            </Grid>
-          </Grid>
-        </Stack>
-      </Container>
+              </Box>
+            ) : null}
+          </Stack>
+        </>
+      )}
 
-      {/* Toast Notification */}
-      <Snackbar
-        open={toast.open}
-        autoHideDuration={4000}
-        onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+      <ConfirmDialog
+        confirmLabel="Borrar todo"
+        destructive
+        onClose={() => setConfirmClear(false)}
+        onConfirm={handleClearCanvas}
+        open={confirmClear}
+        title="Limpiar lienzo"
       >
-        <Alert
-          severity={toast.severity}
-          onClose={() => setToast((prev) => ({ ...prev, open: false }))}
-          sx={{ borderRadius: 2, fontWeight: 600 }}
-        >
-          {toast.message}
-        </Alert>
-      </Snackbar>
-    </Box>
+        Se borrarán todos los objetos del mapa. El mapa guardado no cambia hasta que guardes.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        cancelLabel="Seguir editando"
+        confirmLabel="Salir sin guardar"
+        destructive
+        onClose={() => setLeaveAction(null)}
+        onConfirm={() => {
+          const action = leaveAction;
+          setLeaveAction(null);
+          setDirty(false);
+          action?.();
+        }}
+        open={Boolean(leaveAction)}
+        title="Cambios sin guardar"
+      >
+        Si sales ahora se pierden los cambios del mapa.
+      </ConfirmDialog>
+
+      <NoticeSnackbar message={toast?.message ?? null} onClose={() => setToast(null)} severity={toast?.severity} />
+    </Stack>
   );
 }
